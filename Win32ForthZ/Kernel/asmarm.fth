@@ -1,0 +1,846 @@
+\ ASMARM.FTH — infix AArch64 assembler for the Win32ForthZ meta-compiler
+\ Public domain.
+\ Syntax: Win32Forth 486ASM (mnemonic first, commas, # immediates).
+\ Encodings: EditForth ASMARM64 / AArch64.
+\
+\   CODE DROP
+\           LDR     W20 , [X22] , # 4
+\           NEXT
+\           END-CODE
+\
+\   ADD  W20 , W0 , W20
+\   ADD  X21 , X25 , W0 , UXTW
+\   STR  W20 , -4 [X22] !
+\   LDR  W20 , [X25] W20 UXTW
+\   MOV  W20 , # 1
+\   B.EQ @@1   @@1:
+\
+\ Redirect emit with SET-CODE-C, / SET-CODE-HERE for Meta.f (C,-T / HERE-T).
+
+DECIMAL
+
+\ ----------------------------------------------------------------------
+\ Deferred emit (486ASM CODE-C, style)
+\ ----------------------------------------------------------------------
+
+VARIABLE 'CODE-C,
+VARIABLE 'CODE-D,
+VARIABLE 'CODE-C!
+VARIABLE 'CODE-D!
+VARIABLE 'CODE-C@
+VARIABLE 'CODE-D@
+VARIABLE 'CODE-HERE
+VARIABLE 'REGISTER-REF
+
+: CODE-C,    'CODE-C, @ EXECUTE ;
+: CODE-D,    'CODE-D, @ EXECUTE ;
+: CODE-C!    'CODE-C! @ EXECUTE ;
+: CODE-D!    'CODE-D! @ EXECUTE ;
+: CODE-C@    'CODE-C@ @ EXECUTE ;
+: CODE-D@    'CODE-D@ @ EXECUTE ;
+: CODE-HERE  'CODE-HERE @ EXECUTE ;
+
+: INST,  ( u32 -- )
+  DUP $FF AND CODE-C,
+  8 RSHIFT DUP $FF AND CODE-C,
+  8 RSHIFT DUP $FF AND CODE-C,
+  8 RSHIFT $FF AND CODE-C, ;
+
+: INST!  ( u32 addr -- )
+  OVER $FF AND OVER CODE-C!
+  OVER 8 RSHIFT $FF AND OVER 1 + CODE-C!
+  OVER 16 RSHIFT $FF AND OVER 2 + CODE-C!
+  SWAP 24 RSHIFT $FF AND SWAP 3 + CODE-C! ;
+
+: INST@  ( addr -- u32 )
+  DUP CODE-C@
+  OVER 1 + CODE-C@ 8 LSHIFT OR
+  OVER 2 + CODE-C@ 16 LSHIFT OR
+  SWAP 3 + CODE-C@ 24 LSHIFT OR ;
+
+: INIT-CODE-EMIT
+  ['] C,   'CODE-C, !
+  ['] ,    'CODE-D, !
+  ['] C!   'CODE-C! !
+  ['] !    'CODE-D! !
+  ['] C@   'CODE-C@ !
+  ['] @    'CODE-D@ !
+  ['] HERE 'CODE-HERE !
+  ['] DROP 'REGISTER-REF ! ;
+
+INIT-CODE-EMIT
+
+\ ----------------------------------------------------------------------
+\ Operand stack
+\ ----------------------------------------------------------------------
+
+1 CONSTANT OP-REG
+2 CONSTANT OP-MEM
+3 CONSTANT OP-IMM
+4 CONSTANT OP-WB
+5 CONSTANT OP-EXT
+6 CONSTANT OP-COND
+
+1 CONSTANT SZ-W
+2 CONSTANT SZ-X
+
+: OP-PACK  ( num size type -- op )  12 LSHIFT SWAP 8 LSHIFT OR OR ;
+: OP-TYPE  ( op -- n )  12 RSHIFT $F AND ;
+: OP-SIZE  ( op -- n )  8 RSHIFT $F AND ;
+: OP-NUM   ( op -- n )  $FF AND ;
+
+CREATE OPSTK  32 CELLS ALLOT
+VARIABLE OPP
+
+: CLR-OPS  OPSTK OPP ! ;
+: PUSH-OP  ( op -- )  OPP @ !  CELL OPP +! ;
+: POP-OP   ( -- op )  CELL NEGATE OPP +!  OPP @ @ ;
+: OP-DEPTH ( -- n )  OPP @ OPSTK - CELL / ;
+
+: (XREG)  ( n -- )  SZ-X OP-REG OP-PACK PUSH-OP ;
+: (WREG)  ( n -- )  SZ-W OP-REG OP-PACK PUSH-OP ;
+: (MEM)   ( n -- )  SZ-X OP-MEM OP-PACK PUSH-OP ;
+: (IMM)         0 0 OP-IMM OP-PACK PUSH-OP ;
+: (WB)          0 0 OP-WB  OP-PACK PUSH-OP ;
+: (EXT)   ( o -- )  0 OP-EXT OP-PACK PUSH-OP ;
+: (COND)  ( c -- )  0 OP-COND OP-PACK PUSH-OP ;
+
+: REG?  OP-TYPE OP-REG = ;
+: MEM?  OP-TYPE OP-MEM = ;
+: IMM?  OP-TYPE OP-IMM = ;
+: WB?   OP-TYPE OP-WB  = ;
+: EXT?  OP-TYPE OP-EXT = ;
+: COND? OP-TYPE OP-COND = ;
+: SF    OP-SIZE SZ-X = ;
+
+VARIABLE INST-XT
+VARIABLE ASM-ERRS
+VARIABLE OP-SD
+
+CREATE (ASMS) 5 C, 42 C, 65 C, 83 C, 77 C, 42 C,
+: ASM-ERR  1 ASM-ERRS +!  (ASMS) COUNT TYPE CR  CLR-OPS  0 INST-XT ! ;
+
+: A;  INST-XT @ ?DUP IF  0 INST-XT !  EXECUTE  THEN ;
+
+: (OP-S)  ( xt -- )
+  >R A; R>  INST-XT !  DEPTH OP-SD ! ;
+
+: EXTRA  ( -- n f )  DEPTH OP-SD @ - DUP 0> ;
+
+\ EXTRA leaves leftover COUNT under the flag.  The actual extra
+\ values stay underneath that count.  TAKE-X drops the count and
+\ returns the top extra, or 0 when there is none.
+: TAKE-X  ( extra | -- n )
+  EXTRA IF DROP ELSE DROP 0 THEN ;
+
+: (IMM9)  DUP 0< IF $200 + THEN $1FF AND ;
+
+VARIABLE A-D
+VARIABLE A-N
+VARIABLE A-M
+VARIABLE A-T
+
+\ ----------------------------------------------------------------------
+\ Local labels @@1..@@9  (tag bit $80000000)
+\ ----------------------------------------------------------------------
+
+CREATE LL-ADDR  10 CELLS ALLOT
+CREATE LL-LOC   64 CELLS ALLOT
+CREATE LL-LAB   64 CELLS ALLOT
+VARIABLE LL-N
+
+: LL-INIT  LL-ADDR 10 CELLS 0 FILL  0 LL-N ! ;
+
+: LL-TAG  $80000000 OR ;
+: LL?     $80000000 AND 0<> ;
+: LL-N>   $7FFFFFFF AND ;
+
+: LL-REF  ( n -- x )  LL-TAG ;
+
+: LL-PATCH1  ( dest loc -- )
+  DUP INST@ $FC000000 AND $14000000 = IF
+    OVER OVER - 4 / $3FFFFFF AND $14000000 OR SWAP INST! DROP EXIT
+  THEN
+  DUP INST@ $FF00001F AND >R
+  DUP INST@ $FF000000 AND
+  DUP $54000000 = OVER $34000000 = OR OVER $35000000 = OR
+  OVER $B4000000 = OR SWAP $B5000000 = OR IF
+    OVER OVER - 4 / $7FFFF AND 5 LSHIFT R> OR SWAP INST! DROP
+  ELSE R> DROP 2DROP THEN ;
+
+: LL-BIND  ( n -- )
+  A;  CODE-HERE OVER CELLS LL-ADDR + !
+  LL-N @ ?DUP IF 0 DO
+    LL-LAB I CELLS + @ OVER =
+    IF  CODE-HERE  LL-LOC I CELLS + @  LL-PATCH1  THEN
+  LOOP THEN DROP ;
+
+: LL-NOTE  ( lab -- )
+  LL-N @ 64 < IF
+    CODE-HERE LL-N @ CELLS LL-LOC + !
+    DUP LL-N> LL-N @ CELLS LL-LAB + !
+    1 LL-N +!
+  THEN DROP ;
+
+: LL-ABS  ( x -- addr | tag )
+  DUP LL? IF
+    DUP LL-N> CELLS LL-ADDR + @
+    ?DUP IF NIP EXIT THEN
+    DUP LL-NOTE
+  THEN ;
+
+\ ----------------------------------------------------------------------
+\ Wordlists
+\ ----------------------------------------------------------------------
+
+WORDLIST CONSTANT ASSEMBLER-WORDLIST
+WORDLIST CONSTANT ASM-HIDDEN-WORDLIST
+
+: ASSEMBLER   ASSEMBLER-WORDLIST CONTEXT ! ;
+: ASM-HIDDEN  ASM-HIDDEN-WORDLIST CONTEXT ! ;
+: IN-FORTH    ONLY FORTH DEFINITIONS ;
+: IN-ASM      ONLY FORTH ALSO ASSEMBLER DEFINITIONS ;
+: INIT-ASM    CLR-OPS  0 INST-XT !  0 OP-SD !  LL-INIT  0 ASM-ERRS ! ;
+
+\ ----------------------------------------------------------------------
+\ Instruction compilers
+\ ----------------------------------------------------------------------
+
+: (MOVZ-W)  ( imm16 rd -- )
+  $52800000 OR  SWAP $FFFF AND 5 LSHIFT OR INST, ;
+
+: (MOVK-W)  ( imm16 rd -- )   \ hw = 0
+  $72800000 OR  SWAP $FFFF AND 5 LSHIFT OR INST, ;
+
+: (MOVK-WH)  ( imm16 rd -- )  \ hw = 1, 32-bit MOVK LSL #16
+  $72A00000 OR  SWAP $FFFF AND 5 LSHIFT OR INST, ;
+
+: (MOVZ-X)  ( imm16 rd -- )
+  $D2800000 OR  SWAP $FFFF AND 5 LSHIFT OR INST, ;
+
+: (MOVK-XH)  ( imm16 rd hw -- )
+  21 LSHIFT $F2800000 OR  SWAP OR  SWAP $FFFF AND 5 LSHIFT OR INST, ;
+
+: MOV-IMM32  ( imm rd -- )
+  OVER $FFFF AND OVER (MOVZ-W)
+  SWAP 16 RSHIFT $FFFF AND
+  DUP IF SWAP (MOVK-WH) ELSE 2DROP THEN ;
+
+: MOV-IMM64  ( imm rd -- )
+  OVER $FFFF AND OVER (MOVZ-X)
+  SWAP 16 RSHIFT $FFFF AND
+  DUP IF SWAP 1 (MOVK-XH) ELSE 2DROP THEN ;
+
+: DO-MOV
+  OP-DEPTH 2 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-D !
+  A-D @ REG? 0= IF ASM-ERR EXIT THEN
+  A-M @ IMM? IF
+    A-D @ OP-NUM  A-D @ SF IF MOV-IMM64 ELSE MOV-IMM32 THEN
+    CLR-OPS EXIT THEN
+  A-M @ REG? IF
+    A-D @ SF IF $AA0003E0 ELSE $2A0003E0 THEN
+    A-M @ OP-NUM 16 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-ADD
+  OP-DEPTH 4 = IF
+    POP-OP A-T !  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+    A-T @ EXT? A-D @ REG? AND A-N @ REG? AND A-M @ REG? AND IF
+      A-D @ SF IF $8B200000 ELSE $0B200000 THEN
+      A-M @ OP-NUM 16 LSHIFT OR
+      A-T @ OP-NUM 13 LSHIFT OR
+      A-N @ OP-NUM 5 LSHIFT OR
+      A-D @ OP-NUM OR  INST, CLR-OPS EXIT
+    THEN ASM-ERR EXIT THEN
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? 0= IF ASM-ERR EXIT THEN
+  A-M @ IMM? IF
+    $FFF AND 10 LSHIFT
+    A-D @ SF IF $91000000 ELSE $11000000 THEN OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  A-M @ REG? A-N @ REG? AND IF
+    A-D @ SF IF $8B000000 ELSE $0B000000 THEN
+    A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-SUB
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? 0= IF ASM-ERR EXIT THEN
+  A-M @ IMM? IF
+    $FFF AND 10 LSHIFT
+    A-D @ SF IF $D1000000 ELSE $51000000 THEN OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  A-M @ REG? A-N @ REG? AND IF
+    A-D @ SF IF $CB000000 ELSE $4B000000 THEN
+    A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-AND
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $8A000000 ELSE $0A000000 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+  INST, CLR-OPS ;
+
+: DO-ORR
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $AA000000 ELSE $2A000000 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+  INST, CLR-OPS ;
+
+: DO-EOR
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $CA000000 ELSE $4A000000 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+  INST, CLR-OPS ;
+
+: DO-CMP
+  OP-DEPTH 2 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !
+  A-N @ REG? 0= IF ASM-ERR EXIT THEN
+  A-M @ IMM? IF
+    $FFF AND 10 LSHIFT
+    A-N @ SF IF $F100001F ELSE $7100001F THEN OR
+    A-N @ OP-NUM 5 LSHIFT OR  INST, CLR-OPS EXIT THEN
+  A-M @ REG? IF
+    A-N @ SF IF $EB00001F ELSE $6B00001F THEN
+    A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-MVN
+  OP-DEPTH 2 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-D !
+  A-D @ REG? A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $AA2003E0 ELSE $2A2003E0 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS ;
+
+: DO-NEG
+  OP-DEPTH 2 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-D !
+  A-D @ REG? A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $CB0003E0 ELSE $4B0003E0 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS ;
+
+: DO-MUL
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $9B007C00 ELSE $1B007C00 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+  INST, CLR-OPS ;
+
+: DO-SDIV
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $9AC00C00 ELSE $1AC00C00 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+  INST, CLR-OPS ;
+
+: DO-UDIV
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $9AC00800 ELSE $1AC00800 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+  INST, CLR-OPS ;
+
+: DO-LSL
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-M @ IMM? IF
+    A-D @ SF IF 64 ELSE 32 THEN SWAP  ( bits sh )
+    DUP >R - $3F AND 16 LSHIFT
+    A-D @ SF IF $D3400000 ELSE $53000000 THEN OR
+    A-D @ SF IF 63 ELSE 31 THEN R> - $3F AND 10 LSHIFT OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS EXIT THEN
+  A-M @ REG? IF
+    A-D @ SF IF $9AC02000 ELSE $1AC02000 THEN
+    A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-LSR
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-M @ IMM? IF
+    $3F AND 16 LSHIFT
+    A-D @ SF IF $D3400000 ELSE $53000000 THEN OR
+    A-D @ SF IF 63 ELSE 31 THEN 10 LSHIFT OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS EXIT THEN
+  A-M @ REG? IF
+    A-D @ SF IF $9AC02400 ELSE $1AC02400 THEN
+    A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-ASR
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-M @ IMM? IF
+    $3F AND 16 LSHIFT
+    A-D @ SF IF $93400000 ELSE $13000000 THEN OR
+    A-D @ SF IF 63 ELSE 31 THEN 10 LSHIFT OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS EXIT THEN
+  A-M @ REG? IF
+    A-D @ SF IF $9AC02800 ELSE $1AC02800 THEN
+    A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: (UOFF-W)  ( n -- field )
+  DUP 3 AND IF DROP ASM-ERR 0 EXIT THEN
+  2 RSHIFT $FFF AND 10 LSHIFT ;
+
+: (UOFF-X)  ( n -- field )
+  DUP 7 AND IF DROP ASM-ERR 0 EXIT THEN
+  3 RSHIFT $FFF AND 10 LSHIFT ;
+
+: (UOFF)  ( extra | -- field )
+  TAKE-X
+  A-D @ SF IF (UOFF-X) ELSE (UOFF-W) THEN ;
+
+: DO-LDR2
+  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? A-N @ MEM? AND 0= IF ASM-ERR EXIT THEN
+  (UOFF)
+  A-D @ SF IF $F9400000 ELSE $B9400000 THEN OR
+  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS ;
+
+: DO-LDR3
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-D @ REG? 0= IF ASM-ERR EXIT THEN
+  A-M @ IMM? A-N @ MEM? AND IF
+    (IMM9) 12 LSHIFT
+    A-D @ SF IF $F8400400 ELSE $B8400400 THEN OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS EXIT THEN
+  A-M @ WB? A-N @ MEM? AND IF
+    (IMM9) 12 LSHIFT
+    A-D @ SF IF $F8400C00 ELSE $B8400C00 THEN OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS EXIT THEN
+  A-M @ REG? A-N @ MEM? AND IF
+    A-D @ SF IF $F8606800 ELSE $B8606800 THEN
+    A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-LDR4
+  POP-OP A-T !  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-T @ EXT? A-D @ REG? AND A-N @ MEM? AND A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-T @ OP-NUM 2 = IF
+    A-D @ SF IF $F8604800 ELSE $B8604800 THEN
+  ELSE
+    A-D @ SF IF $F8606800 ELSE $B8606800 THEN
+  THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+  INST, CLR-OPS ;
+
+: DO-LDR
+  OP-DEPTH 2 = IF DO-LDR2 EXIT THEN
+  OP-DEPTH 3 = IF DO-LDR3 EXIT THEN
+  OP-DEPTH 4 = IF DO-LDR4 EXIT THEN
+  ASM-ERR ;
+
+: DO-STR
+  OP-DEPTH 3 = IF
+    POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+    A-D @ REG? 0= IF ASM-ERR EXIT THEN
+    A-M @ IMM? A-N @ MEM? AND IF
+      (IMM9) 12 LSHIFT
+      A-D @ SF IF $F8000400 ELSE $B8000400 THEN OR
+      A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    A-M @ WB? A-N @ MEM? AND IF
+      (IMM9) 12 LSHIFT
+      A-D @ SF IF $F8000C00 ELSE $B8000C00 THEN OR
+      A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    A-M @ REG? A-N @ MEM? AND IF
+      A-D @ SF IF $F8206800 ELSE $B8206800 THEN
+      A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    ASM-ERR EXIT THEN
+  OP-DEPTH 2 = IF
+    POP-OP A-N !  POP-OP A-D !
+    A-D @ REG? A-N @ MEM? AND 0= IF ASM-ERR EXIT THEN
+    (UOFF)
+    A-D @ SF IF $F9000000 ELSE $B9000000 THEN OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-LDRB
+  OP-DEPTH 3 = IF
+    POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+    A-M @ IMM? A-N @ MEM? AND A-D @ REG? AND IF
+      (IMM9) 12 LSHIFT $38400400 OR
+      A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    A-M @ WB? A-N @ MEM? AND A-D @ REG? AND IF
+      (IMM9) 12 LSHIFT $38400C00 OR
+      A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    ASM-ERR EXIT THEN
+  OP-DEPTH 2 = IF
+    POP-OP A-N !  POP-OP A-D !
+    A-D @ REG? A-N @ MEM? AND 0= IF ASM-ERR EXIT THEN
+    TAKE-X $FFF AND 10 LSHIFT
+    $39400000 OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-STRB
+  OP-DEPTH 3 = IF
+    POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+    A-M @ IMM? A-N @ MEM? AND A-D @ REG? AND IF
+      (IMM9) 12 LSHIFT $38000400 OR
+      A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    A-M @ WB? A-N @ MEM? AND A-D @ REG? AND IF
+      (IMM9) 12 LSHIFT $38000C00 OR
+      A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    ASM-ERR EXIT THEN
+  OP-DEPTH 2 = IF
+    POP-OP A-N !  POP-OP A-D !
+    A-D @ REG? A-N @ MEM? AND 0= IF ASM-ERR EXIT THEN
+    TAKE-X $FFF AND 10 LSHIFT
+    $39000000 OR
+    A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-BR
+  OP-DEPTH 1 <> IF ASM-ERR EXIT THEN
+  POP-OP DUP REG? 0= IF DROP ASM-ERR EXIT THEN
+  OP-NUM 5 LSHIFT $D61F0000 OR INST, CLR-OPS ;
+
+: DO-BLR
+  OP-DEPTH 1 <> IF ASM-ERR EXIT THEN
+  POP-OP DUP REG? 0= IF DROP ASM-ERR EXIT THEN
+  OP-NUM 5 LSHIFT $D63F0000 OR INST, CLR-OPS ;
+
+: DO-RET
+  OP-DEPTH 0 = IF $D65F03C0 INST, CLR-OPS EXIT THEN
+  OP-DEPTH 1 = IF
+    POP-OP DUP REG? 0= IF DROP ASM-ERR EXIT THEN
+    OP-NUM 5 LSHIFT $D65F0000 OR INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-NOP  $D503201F INST, CLR-OPS ;
+
+: DO-B
+  LL-ABS DUP LL? IF DROP $14000000 INST, CLR-OPS EXIT THEN
+  CODE-HERE - 4 / $3FFFFFF AND $14000000 OR INST, CLR-OPS ;
+
+: DO-BL
+  LL-ABS DUP LL? IF DROP $94000000 INST, CLR-OPS EXIT THEN
+  CODE-HERE - 4 / $3FFFFFF AND $94000000 OR INST, CLR-OPS ;
+
+: DO-BCOND  ( cc -- )
+  A-T !
+  LL-ABS DUP LL? IF DROP $54000000 A-T @ OR INST, CLR-OPS EXIT THEN
+  CODE-HERE - 4 / $7FFFF AND 5 LSHIFT $54000000 OR A-T @ OR
+  INST, CLR-OPS ;
+
+: DO-BEQ  0 DO-BCOND ;  : DO-BNE  1 DO-BCOND ;
+: DO-BHS  2 DO-BCOND ;  : DO-BLO  3 DO-BCOND ;
+: DO-BMI  4 DO-BCOND ;  : DO-BPL  5 DO-BCOND ;
+: DO-BHI  8 DO-BCOND ;  : DO-BLS  9 DO-BCOND ;
+: DO-BGE 10 DO-BCOND ;  : DO-BLT 11 DO-BCOND ;
+: DO-BGT 12 DO-BCOND ;  : DO-BLE 13 DO-BCOND ;
+
+: DO-CBZ
+  OP-DEPTH 1 <> IF ASM-ERR EXIT THEN
+  POP-OP A-D !  A-D @ REG? 0= IF ASM-ERR EXIT THEN
+  LL-ABS DUP LL? IF
+    DROP A-D @ SF IF $B4000000 ELSE $34000000 THEN
+    A-D @ OP-NUM OR INST, CLR-OPS EXIT THEN
+  CODE-HERE - 4 / $7FFFF AND 5 LSHIFT
+  A-D @ SF IF $B4000000 ELSE $34000000 THEN OR
+  A-D @ OP-NUM OR INST, CLR-OPS ;
+
+: DO-CBNZ
+  OP-DEPTH 1 <> IF ASM-ERR EXIT THEN
+  POP-OP A-D !  A-D @ REG? 0= IF ASM-ERR EXIT THEN
+  LL-ABS DUP LL? IF
+    DROP A-D @ SF IF $B5000000 ELSE $35000000 THEN
+    A-D @ OP-NUM OR INST, CLR-OPS EXIT THEN
+  CODE-HERE - 4 / $7FFFF AND 5 LSHIFT
+  A-D @ SF IF $B5000000 ELSE $35000000 THEN OR
+  A-D @ OP-NUM OR INST, CLR-OPS ;
+
+: DO-CSEL
+  OP-DEPTH 4 <> IF ASM-ERR EXIT THEN
+  POP-OP A-T !  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  A-T @ COND? A-D @ REG? AND A-N @ REG? AND A-M @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-D @ SF IF $9A800000 ELSE $1A800000 THEN
+  A-M @ OP-NUM 16 LSHIFT OR  A-T @ OP-NUM 12 LSHIFT OR
+  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR  INST, CLR-OPS ;
+
+: DO-CSET
+  OP-DEPTH 2 <> IF ASM-ERR EXIT THEN
+  POP-OP A-T !  POP-OP A-D !
+  A-T @ COND? A-D @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-T @ OP-NUM 1 XOR $F AND 12 LSHIFT
+  A-D @ SF IF $9A9F07E0 ELSE $1A9F07E0 THEN OR
+  A-D @ OP-NUM OR INST, CLR-OPS ;
+
+: DO-CSETM
+  OP-DEPTH 2 <> IF ASM-ERR EXIT THEN
+  POP-OP A-T !  POP-OP A-D !
+  A-T @ COND? A-D @ REG? AND 0= IF ASM-ERR EXIT THEN
+  A-T @ OP-NUM 1 XOR $F AND 12 LSHIFT
+  A-D @ SF IF $DA9F03E0 ELSE $5A9F03E0 THEN OR
+  A-D @ OP-NUM OR INST, CLR-OPS ;
+
+: DO-UMULL
+  OP-DEPTH 3 <> IF ASM-ERR EXIT THEN
+  POP-OP A-M !  POP-OP A-N !  POP-OP A-D !
+  $9BA07C00
+  A-M @ OP-NUM 16 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+  INST, CLR-OPS ;
+
+: (IMM7)  ( n scale -- u )
+  / DUP 0< IF $80 + THEN $7F AND ;
+
+: DO-LDP
+  OP-DEPTH 4 = IF
+    POP-OP A-M !  POP-OP A-N !  POP-OP A-T !  POP-OP A-D !
+    A-M @ IMM? A-N @ MEM? AND IF
+      A-D @ SF IF 8 ELSE 4 THEN (IMM7) 15 LSHIFT
+      A-D @ SF IF $A8C00000 ELSE $28C00000 THEN OR
+      A-T @ OP-NUM 10 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    A-M @ WB? A-N @ MEM? AND IF
+      A-D @ SF IF 8 ELSE 4 THEN (IMM7) 15 LSHIFT
+      A-D @ SF IF $A9C00000 ELSE $29C00000 THEN OR
+      A-T @ OP-NUM 10 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    ASM-ERR EXIT THEN
+  OP-DEPTH 3 = IF
+    POP-OP A-N !  POP-OP A-T !  POP-OP A-D !
+    TAKE-X A-D @ SF IF 8 ELSE 4 THEN (IMM7) 15 LSHIFT
+    A-D @ SF IF $A9400000 ELSE $29400000 THEN OR
+    A-T @ OP-NUM 10 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+: DO-STP
+  OP-DEPTH 4 = IF
+    POP-OP A-M !  POP-OP A-N !  POP-OP A-T !  POP-OP A-D !
+    A-M @ IMM? A-N @ MEM? AND IF
+      A-D @ SF IF 8 ELSE 4 THEN (IMM7) 15 LSHIFT
+      A-D @ SF IF $A8800000 ELSE $28800000 THEN OR
+      A-T @ OP-NUM 10 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    A-M @ WB? A-N @ MEM? AND IF
+      A-D @ SF IF 8 ELSE 4 THEN (IMM7) 15 LSHIFT
+      A-D @ SF IF $A9800000 ELSE $29800000 THEN OR
+      A-T @ OP-NUM 10 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+      INST, CLR-OPS EXIT THEN
+    ASM-ERR EXIT THEN
+  OP-DEPTH 3 = IF
+    POP-OP A-N !  POP-OP A-T !  POP-OP A-D !
+    TAKE-X A-D @ SF IF 8 ELSE 4 THEN (IMM7) 15 LSHIFT
+    A-D @ SF IF $A9000000 ELSE $29000000 THEN OR
+    A-T @ OP-NUM 10 LSHIFT OR  A-N @ OP-NUM 5 LSHIFT OR  A-D @ OP-NUM OR
+    INST, CLR-OPS EXIT THEN
+  ASM-ERR ;
+
+\ ----------------------------------------------------------------------
+\ ASSEMBLER vocabulary
+\ ----------------------------------------------------------------------
+
+ASSEMBLER-WORDLIST CURRENT !
+ALSO ASSEMBLER
+
+: X0  0 (XREG) ;  : X1  1 (XREG) ;  : X2  2 (XREG) ;  : X3  3 (XREG) ;
+: X4  4 (XREG) ;  : X5  5 (XREG) ;  : X6  6 (XREG) ;  : X7  7 (XREG) ;
+: X8  8 (XREG) ;  : X9  9 (XREG) ;  : X10 10 (XREG) ; : X11 11 (XREG) ;
+: X12 12 (XREG) ; : X13 13 (XREG) ; : X14 14 (XREG) ; : X15 15 (XREG) ;
+: X16 16 (XREG) ; : X17 17 (XREG) ; : X18 18 (XREG) ; : X19 19 (XREG) ;
+: X20 20 (XREG) ; : X21 21 (XREG) ; : X22 22 (XREG) ; : X23 23 (XREG) ;
+: X24 24 (XREG) ; : X25 25 (XREG) ; : X26 26 (XREG) ; : X27 27 (XREG) ;
+: X28 28 (XREG) ; : X29 29 (XREG) ; : X30 30 (XREG) ;
+: XZR 31 (XREG) ;  : SP  31 (XREG) ;
+
+: W0  0 (WREG) ;  : W1  1 (WREG) ;  : W2  2 (WREG) ;  : W3  3 (WREG) ;
+: W4  4 (WREG) ;  : W5  5 (WREG) ;  : W6  6 (WREG) ;  : W7  7 (WREG) ;
+: W8  8 (WREG) ;  : W9  9 (WREG) ;  : W10 10 (WREG) ; : W11 11 (WREG) ;
+: W12 12 (WREG) ; : W13 13 (WREG) ; : W14 14 (WREG) ; : W15 15 (WREG) ;
+: W16 16 (WREG) ; : W17 17 (WREG) ; : W18 18 (WREG) ; : W19 19 (WREG) ;
+: W20 20 (WREG) ; : W21 21 (WREG) ; : W22 22 (WREG) ; : W23 23 (WREG) ;
+: W24 24 (WREG) ; : W25 25 (WREG) ; : W26 26 (WREG) ; : W27 27 (WREG) ;
+: W28 28 (WREG) ; : W29 29 (WREG) ; : W30 30 (WREG) ;
+: WZR 31 (WREG) ;
+
+: [X0]  0 (MEM) ;  : [X1]  1 (MEM) ;  : [X2]  2 (MEM) ;  : [X3]  3 (MEM) ;
+: [X4]  4 (MEM) ;  : [X5]  5 (MEM) ;  : [X6]  6 (MEM) ;  : [X7]  7 (MEM) ;
+: [X8]  8 (MEM) ;  : [X9]  9 (MEM) ;  : [X10] 10 (MEM) ; : [X11] 11 (MEM) ;
+: [X12] 12 (MEM) ; : [X13] 13 (MEM) ; : [X14] 14 (MEM) ; : [X15] 15 (MEM) ;
+: [X16] 16 (MEM) ; : [X17] 17 (MEM) ; : [X18] 18 (MEM) ; : [X19] 19 (MEM) ;
+: [X20] 20 (MEM) ; : [X21] 21 (MEM) ; : [X22] 22 (MEM) ; : [X23] 23 (MEM) ;
+: [X24] 24 (MEM) ; : [X25] 25 (MEM) ; : [X26] 26 (MEM) ; : [X27] 27 (MEM) ;
+: [X28] 28 (MEM) ; : [X29] 29 (MEM) ; : [X30] 30 (MEM) ; : [SP] 31 (MEM) ;
+
+: TOS   W20 ;  : IP    X19 ;  : WA    X21 ;
+: DSP   X22 ;  : RSP   X23 ;  : ORIG  X25 ;  : CBASE X27 ;
+
+: ,  ;
+: #  (IMM) ;
+: !  (WB) ;
+
+: UXTW  2 (EXT) ;  : UXTX  3 (EXT) ;
+: SXTW  6 (EXT) ;  : SXTX  7 (EXT) ;
+
+: EQ  0 (COND) ;  : NE  1 (COND) ;
+: CS  2 (COND) ;  : HS  2 (COND) ;
+: CC  3 (COND) ;  : LO  3 (COND) ;
+: MI  4 (COND) ;  : PL  5 (COND) ;
+: VS  6 (COND) ;  : VC  7 (COND) ;
+: HI  8 (COND) ;  : LS  9 (COND) ;
+: GE 10 (COND) ;  : LT 11 (COND) ;
+: GT 12 (COND) ;  : LE 13 (COND) ;
+: AL 14 (COND) ;
+
+: @@1  1 LL-REF ;  : @@1:  1 LL-BIND ;
+: @@2  2 LL-REF ;  : @@2:  2 LL-BIND ;
+: @@3  3 LL-REF ;  : @@3:  3 LL-BIND ;
+: @@4  4 LL-REF ;  : @@4:  4 LL-BIND ;
+: @@5  5 LL-REF ;  : @@5:  5 LL-BIND ;
+: @@6  6 LL-REF ;  : @@6:  6 LL-BIND ;
+: @@7  7 LL-REF ;  : @@7:  7 LL-BIND ;
+: @@8  8 LL-REF ;  : @@8:  8 LL-BIND ;
+: @@9  9 LL-REF ;  : @@9:  9 LL-BIND ;
+
+: MOV    ['] DO-MOV   (OP-S) ;
+: ADD    ['] DO-ADD   (OP-S) ;
+: SUB    ['] DO-SUB   (OP-S) ;
+: AND    ['] DO-AND   (OP-S) ;
+: ORR    ['] DO-ORR   (OP-S) ;
+: EOR    ['] DO-EOR   (OP-S) ;
+: XOR    ['] DO-EOR   (OP-S) ;
+: CMP    ['] DO-CMP   (OP-S) ;
+: MVN    ['] DO-MVN   (OP-S) ;
+: NEG    ['] DO-NEG   (OP-S) ;
+: MUL    ['] DO-MUL   (OP-S) ;
+: SDIV   ['] DO-SDIV  (OP-S) ;
+: UDIV   ['] DO-UDIV  (OP-S) ;
+: LSL    ['] DO-LSL   (OP-S) ;
+: LSR    ['] DO-LSR   (OP-S) ;
+: ASR    ['] DO-ASR   (OP-S) ;
+: LDR    ['] DO-LDR   (OP-S) ;
+: STR    ['] DO-STR   (OP-S) ;
+: LDRB   ['] DO-LDRB  (OP-S) ;
+: STRB   ['] DO-STRB  (OP-S) ;
+: LDP    ['] DO-LDP   (OP-S) ;
+: STP    ['] DO-STP   (OP-S) ;
+: BR     ['] DO-BR    (OP-S) ;
+: BLR    ['] DO-BLR   (OP-S) ;
+: RET    ['] DO-RET   (OP-S) ;
+: NOP    ['] DO-NOP   (OP-S) ;
+: B      ['] DO-B     (OP-S) ;
+: BL     ['] DO-BL    (OP-S) ;
+: CBZ    ['] DO-CBZ   (OP-S) ;
+: CBNZ   ['] DO-CBNZ  (OP-S) ;
+: CSEL   ['] DO-CSEL  (OP-S) ;
+: CSET   ['] DO-CSET  (OP-S) ;
+: CSETM  ['] DO-CSETM (OP-S) ;
+: UMULL  ['] DO-UMULL (OP-S) ;
+: B.EQ   ['] DO-BEQ   (OP-S) ;
+: B.NE   ['] DO-BNE   (OP-S) ;
+: B.CS   ['] DO-BHS   (OP-S) ;  : B.HS  ['] DO-BHS (OP-S) ;
+: B.CC   ['] DO-BLO   (OP-S) ;  : B.LO  ['] DO-BLO (OP-S) ;
+: B.MI   ['] DO-BMI   (OP-S) ;
+: B.PL   ['] DO-BPL   (OP-S) ;
+: B.HI   ['] DO-BHI   (OP-S) ;
+: B.LS   ['] DO-BLS   (OP-S) ;
+: B.GE   ['] DO-BGE   (OP-S) ;
+: B.LT   ['] DO-BLT   (OP-S) ;
+: B.GT   ['] DO-BGT   (OP-S) ;
+: B.LE   ['] DO-BLE   (OP-S) ;
+
+: NEXT
+  A;
+  LDR  W0 , [X19] , # 4
+  ADD  X21 , X25 , W0 , UXTW
+  LDR  W0 , [X21]
+  ADD  X1 , X27 , W0 , UXTW
+  BR   X1
+  A; ;
+
+: NEXT,  NEXT ;
+
+: DPUSH
+  A;  STR  W20 , -4 [X22] !  A; ;
+
+: DPOP
+  A;  LDR  W20 , [X22] , # 4  A; ;
+
+PREVIOUS
+FORTH-WORDLIST CURRENT !
+ALSO FORTH DEFINITIONS
+
+\ ----------------------------------------------------------------------
+\ CODE / END-CODE / C; / LABEL / MACRO
+\ ----------------------------------------------------------------------
+
+VARIABLE 'CODE
+VARIABLE 'END-CODE
+
+: CODE      'CODE @ EXECUTE ;
+: NCODE     'CODE @ EXECUTE ;
+: END-CODE  'END-CODE @ EXECUTE ;
+
+: (CODE)
+  CREATE
+  ALSO ASSEMBLER DEFINITIONS
+  INIT-ASM ;
+
+: (END-CODE)
+  A;
+  OP-DEPTH IF ASM-ERR THEN
+  PREVIOUS FORTH DEFINITIONS ;
+
+' (CODE)     'CODE !
+' (END-CODE) 'END-CODE !
+
+: C;  END-CODE ;
+
+: SET-CODE-C,    ( xt -- )  'CODE-C,    ! ;
+: SET-CODE-D,    ( xt -- )  'CODE-D,    ! ;
+: SET-CODE-C!    ( xt -- )  'CODE-C!    ! ;
+: SET-CODE-D!    ( xt -- )  'CODE-D!    ! ;
+: SET-CODE-C@    ( xt -- )  'CODE-C@    ! ;
+: SET-CODE-D@    ( xt -- )  'CODE-D@    ! ;
+: SET-CODE-HERE  ( xt -- )  'CODE-HERE  ! ;
+
+: LAST-INST  ( -- u32 )  CODE-HERE 4 - INST@ ;
+
+: LABEL  INIT-ASM  CODE-HERE CONSTANT  ALSO ASSEMBLER DEFINITIONS ;
+
+: MACRO:  ALSO ASSEMBLER DEFINITIONS : ;
+: ENDM    ['] ; EXECUTE  PREVIOUS FORTH DEFINITIONS ; IMMEDIATE
+
+IN-FORTH
+
+." ASMARM loaded (infix AArch64, Win32Forth style)." CR

@@ -496,7 +496,7 @@ find_counted:
         stp     x29, x30, [sp, #-16]!
         add     x2, x25, w0, uxtw
         ldrb    w1, [x2]
-        cbz     w1, find_miss
+        cbz     w1, find_miss0
         add     x3, x2, #1
         add     x4, x25, #POCKET
         add     x4, x4, #128
@@ -517,11 +517,21 @@ find_counted:
         mov     w1, w9
         mov     w2, #HASH_THREADS
         bl      hash_threads
-        ldr     w1, [x25, #V_CONTEXT]
-        add     w10, w1, w0
+        str     x0, [sp, #-16]!             // thread byte-offset
+        str     xzr, [sp, #-16]!            // context slot
+find_slot:
+        ldr     w28, [sp]
+        cmp     w28, #16
+        b.hs    find_miss
+        lsl     w1, w28, #2
+        add     w1, w1, #V_CONTEXT
+        ldr     w2, [x25, w1, uxtw]         // wid
+        cbz     w2, find_miss
+        ldr     x0, [sp, #16]
+        add     w10, w2, w0
         ldr     w11, [x25, w10, uxtw]
 find_loop:
-        cbz     w11, find_miss
+        cbz     w11, find_next_slot
         sub     w12, w11, #5
         ldrb    w13, [x25, w12, uxtw]
         and     w14, w13, #63
@@ -540,6 +550,7 @@ find_loop:
         sub     w0, w0, #1
         b       3b
 find_hit:
+        add     sp, sp, #32
         add     w0, w12, #9
         ldr     w0, [x25, w0, uxtw]
         tst     w13, #128
@@ -552,7 +563,14 @@ find_ok:
 find_next:
         ldr     w11, [x25, w11, uxtw]
         b       find_loop
+find_next_slot:
+        ldr     w28, [sp]
+        add     w28, w28, #1
+        str     w28, [sp]
+        b       find_slot
 find_miss:
+        add     sp, sp, #32
+find_miss0:
         mov     w0, wzr
         mov     w1, wzr
         ldp     x29, x30, [sp], #16
@@ -572,7 +590,14 @@ number_counted:
         sub     w1, w1, #1
         cbz     w1, num_fail
 1:      ldr     w6, [x25, #V_BASE]
-        mov     w7, wzr
+        ldrb    w5, [x3]
+        cmp     w5, #'$'
+        b.ne    11f
+        mov     w6, #16
+        add     x3, x3, #1
+        sub     w1, w1, #1
+        cbz     w1, num_fail
+11:     mov     w7, wzr
 2:      cbz     w1, 5f
         ldrb    w5, [x3], #1
         cmp     w5, #'a'
@@ -1475,6 +1500,39 @@ p_type:
 2:      NEXT
 p_type_end:
 
+p_source:
+        DPUSH
+        ldr     w20, [x25, #V_SOURCEA]
+        DPUSH
+        ldr     w20, [x25, #V_SOURCEL]
+        NEXT
+p_source_end:
+
+p_parse:
+        ldr     w2, [x25, #V_SOURCEA]
+        ldr     w3, [x25, #V_SOURCEL]
+        ldr     w4, [x25, #V_TIN]
+        add     x5, x25, w2, uxtw
+        mov     w7, w4
+1:      cmp     w4, w3
+        b.hs    2f
+        ldrb    w6, [x5, w4, uxtw]
+        cmp     w6, w20
+        b.eq    3f
+        add     w4, w4, #1
+        b       1b
+3:      add     w8, w4, #1
+        str     w8, [x25, #V_TIN]
+        b       4f
+2:      str     w4, [x25, #V_TIN]
+4:      sub     w1, w4, w7
+        add     w0, w2, w7
+        mov     w20, w0
+        DPUSH
+        mov     w20, w1
+        NEXT
+p_parse_end:
+
 p_colon:
         stp     x29, x30, [sp, #-16]!
         bl      word_bl
@@ -2046,6 +2104,8 @@ n_CURRENT:      .asciz  "CURRENT"
 n_CONTEXT:      .asciz  "CONTEXT"
 n_FORTHWID:     .asciz  "FORTH-WORDLIST"
 n_TYPE:         .asciz  "TYPE"
+n_SOURCE:       .asciz  "SOURCE"
+n_PARSE:        .asciz  "PARSE"
 n_COLON:        .asciz  ":"
 n_SEMI:         .asciz  ";"
 n_LBR:          .asciz  "["
@@ -2171,6 +2231,8 @@ boot_tab:
         BT      n_CONTEXT, p_context, p_context_end, 0
         BT      n_FORTHWID, p_forthwid, p_forthwid_end, 0
         BT      n_TYPE, p_type, p_type_end, 0
+        BT      n_SOURCE, p_source, p_source_end, 0
+        BT      n_PARSE, p_parse, p_parse_end, 0
         BT      n_COLON, p_colon, p_colon_end, 0
         BT      n_SEMI, p_semi, p_semi_end, 1
         BT      n_LBR, p_lbracket, p_lbracket_end, 1

@@ -14,7 +14,7 @@ SDK := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun -sdk macosx --show-sdk-path)
 ASFLAGS := -arch arm64 -I$(KDIR)
 CFLAGS  := -arch arm64 -isysroot $(SDK) -I$(KDIR) -Wall -Wextra -O2
 
-.PHONY: all clean test
+.PHONY: all clean test test-asm
 
 all: $(BUILD)/w32z
 
@@ -35,6 +35,9 @@ $(BUILD)/w32z: $(BUILD)/forth.o $(BUILD)/kernel_host.o $(BUILD)/w32z_cli.o
 
 test: $(BUILD)/w32z
 	printf '2 3 + .\n5 SQUARE .\nWORDS\n' | $(BUILD)/w32z
+
+test-asm: $(BUILD)/w32z
+	cat $(KDIR)/asmarm.fth $(KDIR)/asmarm-test.fth | $(BUILD)/w32z
 
 clean:
 	rm -rf $(BUILD)
