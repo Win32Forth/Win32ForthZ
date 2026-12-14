@@ -97,8 +97,9 @@ alone.
 
 ## Defining words
 
-`HEADER` builds a separated head in HIMAGE (OFA, name, count, view, LFA,
-cfa-ptr) and hashes into `FORTH-THREADS`.
+Meta `HEADER` builds a separated head in HIMAGE (OFA, name, count, view, LFA,
+cfa-ptr) and hashes into `FORTH-THREADS`. Target `HEADER` in `tkernel.fth`
+does the same at runtime against `CURRENT @` and `SDP` (SYS).
 
 `TARGET-CREATE` also `CREATE`s a host TARGET word whose `DOES>` plants the
 target CFA (`MAKE-CODE`).
@@ -145,14 +146,18 @@ CODE: `UNNEST` `EXIT` `LIT` `EXECUTE` `NOOP` `BRANCH` `?BRANCH` `(DO)` `(LOOP)`
 (`@` `!` `+!` `C@` `C!`), ALU and compares, `CELL+` `CELLS`, `(S")`.
 
 Colon: `WORD` `FIND` `NUMBER?` `INTERPRET` `QUIT` `COLD`, plus `TYPE` `EMIT`
-`ACCEPT` `.` `U.` and `VARIABLE` / `CONSTANT`. `' (S") RESOLVES <(S")>` and
+`ACCEPT` `.` `U.`, `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT` `[` `]`
+`LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS`. `' (S") RESOLVES <(S")>` and
 `' (.") RESOLVES <(.")>`. `(.")` is `R> COUNT 2DUP + 1+ ALIGNED >R TYPE`.
+Target `;` inlines `0 STATE !` because TRANSITION `[` would exit the meta
+compiler. `:` SMUDGEs LAST (Win32Forth unlink via `LAST-LINK`); `;` REVEALs.
+`LITERAL` is IMMEDIATE `(LIT) COMPILE, ,`. `WORDS` prints `CONTEXT @`.
 
 `?BRANCH` / `BRANCH` offsets match Meta.f `?>MARK` (offset relative to the
 offset cell). `(DO)` consumes the leave cell after its CFA; `(LOOP)` takes
 a backward offset to the body.
 
-Current image: APP ~10896 bytes, heads ~3072 bytes. `make test-img` loads
+Current image: APP ~11896 bytes, heads ~3832 bytes. `make test-img` loads
 the dual RW+RX map and prints `5` for `2 3 + .`.
 
 `@` / `!` / `C@` / `C!` use `ADD Xn, X25, Wt, UXTW` then a `[Xn]` load/store
@@ -180,8 +185,10 @@ plant I/O and stacks):
 A miss keeps the counted string for `NUMBER?` and for `name ?`. COLD sets
 `DECIMAL`, prints `Win32ForthZ tkernel`, and enters `QUIT`. `42 CONSTANT
 ANSWER` at the end of tkernel is a load-time smoke (`ANSWER .` prints 42).
-FIND currently matches names that are first on their hash thread; later
-names on a thread (for example `2*` and `C@` behind `TV`) can miss.
+MATCH length-mismatch is `R> DROP 2DROP 0 EXIT` (nfa, len, and addr).
+FIND’s voc-miss `IF` consumes the 0; do not `DROP` again (that ate CONTEXT
+on empty threads such as `"2"`). The LFA walk then reaches later names
+(`*` behind `HALIGN`, `2*` behind `TV`).
 
 ## Dual-map loader
 
@@ -212,6 +219,4 @@ macOS may show a security dialog on the first codesigned `w32z_img` run.
 
 ## Next
 
-Target `:` `;` `HEADER` so the loaded image can define words. FIND of later
-names on a hash thread is still open. Win32ForthWin starts after that
-kernel exists.
+WinEd/WinView. Win32ForthWin starts after the Mac kernel meta-compiles.

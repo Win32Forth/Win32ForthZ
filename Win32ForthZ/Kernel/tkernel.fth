@@ -568,11 +568,14 @@ CODE (S")
         2DUP U/ * - CELLS ;
 
 : L>NAME  5 - ;
+: N>LINK  5 + ;
 : NAME>   9 + @ ;
+: NFA-COUNT  ( nfa -- addr len )
+        DUP C@ 63 AND SWAP OVER - SWAP ;
 
 : MATCH  ( addr len nfa -- f )
         >R
-        DUP R@ C@ 63 AND <> IF R> 2DROP 0 EXIT THEN
+        DUP R@ C@ 63 AND <> IF R> DROP 2DROP 0 EXIT THEN
         R@ SWAP - SWAP
         R> C@ 63 AND
         BEGIN DUP WHILE
@@ -593,7 +596,6 @@ VARIABLE SW-LFA
                 IF 2DROP SW-LFA @ L>NAME DUP NAME> SWAP C@ 128 AND
                    IF 1 ELSE -1 THEN EXIT
                 THEN
-                DROP
                 SW-LFA @ @ SW-LFA !
         REPEAT
         2DROP 0 ;
@@ -651,6 +653,7 @@ VARIABLE SPAN
 
 ' LIT CONSTANT (LIT)
 : NUMBER,  ( n -- )  STATE @ IF (LIT) COMPILE, , THEN ;
+: LITERAL  (LIT) COMPILE, , ; IMMEDIATE
 
 : INTERPRET
         BEGIN
@@ -667,6 +670,81 @@ VARIABLE SPAN
                         THEN
                 THEN
         REPEAT DROP ;
+
+\ -------------------- Defining words --------------------
+\ Colon CFAs hold the DOCOL code offset (LABEL address). Native CODE
+\ is already in the dual-map; new colon words only plant tokens in APP.
+\ TRANSITION [ exits the meta compiler, so target ; inlines STATE OFF.
+
+: ALIGN  HERE ALIGNED HERE - ALLOT ;
+
+: SYS-HERE   SDP @ ;
+: SYS-ALLOT  SDP +! ;
+: SYS-C,     SYS-HERE C!  1 SYS-ALLOT ;
+: SYS-,      SYS-HERE !   4 SYS-ALLOT ;
+
+: HALIGN  SYS-HERE ALIGNED SYS-HERE - SYS-ALLOT ;
+
+: ALIGN-HEADER  ( len -- )
+        1+ SYS-HERE + DUP ALIGNED SWAP - SYS-ALLOT ;
+
+VARIABLE LAST
+VARIABLE LAST-LINK
+
+: THREAD  ( addr len -- 'thread )
+        CURRENT @ >R  R@ VOC#THREADS #HASH  R> + ;
+
+: HEADER  ( -- )
+        HALIGN ALIGN
+        BL WORD ?UPPERCASE COUNT
+        -1 SYS-,
+        DUP ALIGN-HEADER
+        2DUP SYS-HERE SWAP MOVE
+        DUP SYS-ALLOT
+        SYS-HERE LAST !
+        DUP SYS-C,
+        0 SYS-,
+        THREAD
+        DUP LAST-LINK !
+        DUP @ SYS-HERE ROT !
+        SYS-,
+        HERE SYS-, ;
+
+\ Unlink/relink LAST on its hash thread (Win32Forth HIDE/REVEAL).
+: SMUDGE  LAST @ N>LINK @ LAST-LINK @ ! ;
+: HIDE    SMUDGE ;
+: REVEAL  LAST @ N>LINK LAST-LINK @ ! ;
+
+ASSEMBLER DOCOL META CONSTANT (DOCOL)
+ASSEMBLER DOVAR META CONSTANT (DOVAR)
+ASSEMBLER DOCON META CONSTANT (DOCON)
+' UNNEST CONSTANT (UNNEST)
+
+: CREATE    HEADER (DOVAR) , ;
+: VARIABLE  CREATE 0 , ;
+: CONSTANT  HEADER (DOCON) , , ;
+
+: ]  -1 STATE ! ;
+: [   0 STATE ! ; IMMEDIATE
+
+: :  HEADER SMUDGE (DOCOL) , ] ;
+: ;  (UNNEST) , REVEAL  0 STATE ! ; IMMEDIATE
+
+VARIABLE WCOL
+
+: .ID  ( nfa -- )
+        NFA-COUNT DUP 1+ WCOL @ + DUP 64 >
+        IF CR DROP DUP 1+ THEN WCOL ! TYPE SPACE ;
+
+: WORDS  ( -- )
+        0 WCOL ! CR
+        CONTEXT @ DUP VOC#THREADS 0
+        DO
+                DUP I CELLS +
+                BEGIN @ DUP WHILE
+                        DUP L>NAME .ID
+                REPEAT DROP
+        LOOP DROP CR ;
 
 : ACCEPT  ( addr u -- n )
         0 SPAN !

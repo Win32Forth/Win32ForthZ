@@ -1,6 +1,6 @@
 # Win32ForthZ development status
 
-**Current:** **0.1.0** (build **1**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel  
+**Current:** **0.1.0** (build **1**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel with `:` `;` `HEADER` `LITERAL` `WORDS` `SMUDGE` `REVEAL`  
 **Last updated:** 2026-12-14
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002). Cells are 32-bit inside a 64-bit ARM64 host. The Windows port is a separate project, **Win32ForthWin**, and does not start until this Mac kernel and its meta-compiler exist.
@@ -56,21 +56,21 @@ Needed so the assembler (and later Meta.f) can load on the host:
 Host kernel now has `DOES>`, compiling `."` / `S"`, `POSTPONE` / `SLITERAL`, `INCLUDED` / `REFILL` / `SAVE2`, `VOCABULARY`, `ONLY` (FORTH-WORDLIST remains searchable), `+TO`. `nfa_from_cfa` walks CONTEXT, CURRENT, and FORTH-WORDLIST so VALUE/VOCABULARY `DOES>` still runs when META words are not in CONTEXT. `make test-host` runs `Kernel/host-test.fth` (DOES>, VOCABULARY, POSTPONE, INCLUDED, VALUE/TO).
 
 - `Kernel/meta.fth` — slim Meta.f: vocs META/TARGET/TRANSITION/FORWARD, IMAGE/HIMAGE, HEADER, CODE, `:`, DUAL-SAVE. Target NEXT uses `X25`. META `:` is last so host `:` stays visible for `.UNRESOLVED`.
-- `Kernel/tkernel.fth` — ARM64 target kernel: runtime, CODE primitives, colon `WORD` `FIND` `NUMBER?` `INTERPRET` `QUIT` `COLD`, `EMIT`/`TYPE`/`ACCEPT`/`.`. `' (S") RESOLVES <(S")>` and `' (.") RESOLVES <(.")>`. `(.")` is `R> COUNT … TYPE` (it must not use `(S")`, which walks X19). Original `Fkernel.f` is x86 and is not loaded.
-- `make test-meta` writes `build/tkernel.img` (~10896 APP + ~3072 heads). `.UNRESOLVED` prints `No words Unresolved`.
+- `Kernel/tkernel.fth` — ARM64 target kernel: runtime, CODE primitives, colon `WORD` `FIND` `NUMBER?` `INTERPRET` `QUIT` `COLD`, defining words `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT` `[` `]` `LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS`, `EMIT`/`TYPE`/`ACCEPT`/`.`. `' (S") RESOLVES <(S")>` and `' (.") RESOLVES <(.")>`. `(.")` is `R> COUNT … TYPE` (it must not use `(S")`, which walks X19). Original `Fkernel.f` is x86 and is not loaded.
+- `make test-meta` writes `build/tkernel.img` (~11896 APP + ~3832 heads). `.UNRESOLVED` prints `No words Unresolved`.
 - Dual-map loader `build/w32z_img` (`tkernel_load.c` + `tkernel_enter.s`): RW dictionary (x25) plus RX alias (x27) via `mach_vm_remap`, codesigned with `tools/w32z_img.entitlements`. Heads are copied to origin+`SSEPARATION`. `make test-img` runs `printf '2 3 + .\nBYE\n' | build/w32z_img build/tkernel.img` and prints `5`, then exits 0 on `BYE` / EOF.
 - Interactive: `./build/w32z_img ./build/tkernel.img`. COLD prints `Win32ForthZ tkernel`. `3 .` prints `3`; `HERE .` prints HERE; `here .` is uppercased; `ANSWER .` prints `42` (`42 CONSTANT ANSWER` at the end of tkernel).
-- Target `#HASH` uses unsigned `U/` so it matches host `udiv` (needed for names whose hash has the high bit set, including `ANSWER`). `?UPPERCASE` stores through the character address. FIND miss is `str 0`; INTERPRET keeps the counted string for `NUMBER?` and for `name ?`. FIND currently matches names that are first on their hash thread; later names on a thread (for example `2*` and `C@` behind `TV`) can miss.
+- Target `#HASH` uses unsigned `U/` so it matches host `udiv` (needed for names whose hash has the high bit set, including `ANSWER`). `?UPPERCASE` stores through the character address. FIND miss is `str 0`; INTERPRET keeps the counted string for `NUMBER?` and for `name ?`.
+- Target `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT` `[` `]` `LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS` in the loaded image. Colon CFAs plant `DOCOL`; `;` inlines `0 STATE !` (TRANSITION `[` would exit the meta compiler). `:` SMUDGEs LAST (unlink via `LAST-LINK`); `;` REVEALs. `LITERAL` is IMMEDIATE `(LIT) COMPILE, ,`. `WORDS` walks `CONTEXT @` threads with wrap at 64. `make test-img` prints `5`. Checked: `: H [ 4 5 + ] LITERAL ; H .` → 9, `SMUDGE` hides LAST from FIND/WORDS, `REVEAL` restores, `: BAR 5 ; : BAR BAR 1+ ; BAR .` → 6, `: ZZZ ZZZ ;` → `ZZZ ?`.
+- FIND walks each hash-thread LFA. MATCH length-mismatch drops nfa, len, and addr (`R> DROP 2DROP`). FIND’s voc-miss `IF` already consumes the 0 (same as original `(FIND)`); an extra `DROP` ate CONTEXT on empty threads (`2`, `3`).
 - `?CONDITION` consumes its flag (`TRUE - IF … THEN`); host `ABORT` does not.
 - `SAVE2` / `(INCLUDED)` copy the path onto the CPU stack. Image `SCRATCH` (0x800) is the outer interpreter’s RETC cell.
 - Doc: `Resources/Docs/META.md`.
 
 ### Not yet
 
-- Target `:` `;` `HEADER` so the loaded image can define new words.
-- FIND walk of later names on a hash thread (`2*`, `C@`).
 - Win32Forth editor (WinEd/WinView).
-- `CATCH`. AutoLoad at startup. `WORDS` is not in tkernel yet.
+- `CATCH`. AutoLoad at startup. Strip remaining `w32z_img` loader debug prints.
 - Win32ForthWin (Windows ARM64 32-bit Forth), then x86 via the EditForthWin ARM→x86 translator. Do not start Win32ForthWin until the Mac kernel meta-compiles.
 
 ### Build
@@ -89,4 +89,4 @@ xcodebuild -project Win32ForthZ.xcodeproj -scheme Win32ForthZ -configuration Deb
 open DerivedData/Build/Products/Debug/Win32ForthZ.app
 ```
 
-ANS Forth only as far as original Win32Forth already was. Next checkpoint: target `:` / `;` so the loaded image can compile.
+ANS Forth only as far as original Win32Forth already was. Next: WinEd/WinView.
