@@ -14,7 +14,7 @@ SDK := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun -sdk macosx --show-sdk-path)
 ASFLAGS := -arch arm64 -I$(KDIR)
 CFLAGS  := -arch arm64 -isysroot $(SDK) -I$(KDIR) -Wall -Wextra -O2
 
-.PHONY: all clean test test-asm
+.PHONY: all clean test test-asm test-host test-meta test-img
 
 all: $(BUILD)/w32z
 
@@ -33,11 +33,31 @@ $(BUILD)/w32z_cli.o: $(KDIR)/w32z_cli.c $(KDIR)/kernel_api.h | $(BUILD)
 $(BUILD)/w32z: $(BUILD)/forth.o $(BUILD)/kernel_host.o $(BUILD)/w32z_cli.o
 	$(CC) $(CFLAGS) -o $@ $^
 
+$(BUILD)/tkernel_enter.o: $(KDIR)/tkernel_enter.s | $(BUILD)
+	$(AS) -arch arm64 -o $@ $<
+
+$(BUILD)/tkernel_load.o: $(KDIR)/tkernel_load.c | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $(KDIR)/tkernel_load.c
+
+$(BUILD)/w32z_img: $(BUILD)/tkernel_enter.o $(BUILD)/tkernel_load.o
+	$(CC) $(CFLAGS) -o $@ $^
+	codesign -s - --entitlements tools/w32z_img.entitlements -f $@
+
 test: $(BUILD)/w32z
 	printf '2 3 + .\n5 SQUARE .\nWORDS\n' | $(BUILD)/w32z
 
 test-asm: $(BUILD)/w32z
 	cat $(KDIR)/asmarm.fth $(KDIR)/asmarm-test.fth | $(BUILD)/w32z
+
+test-host: $(BUILD)/w32z
+	$(BUILD)/w32z < $(KDIR)/host-test.fth
+
+test-meta: $(BUILD)/w32z
+	$(BUILD)/w32z < $(KDIR)/meta-run.fth
+	test -s $(BUILD)/tkernel.img
+
+test-img: test-meta $(BUILD)/w32z_img
+	printf '2 3 + .\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel.img
 
 clean:
 	rm -rf $(BUILD)

@@ -2,7 +2,7 @@
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002).
 
-**Current:** 0.1.0 (build 1) — Mac kernel, 64Forth-style console, and infix AArch64 assembler for the meta-compiler. See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
+**Current:** 0.1.0 (build 1) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel (`make test-img` prints `5`). See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
 
 Cells are 32-bit. Forth addresses are offsets from the image origin, matching classic Win32Forth EDI-relative addressing. The host process is 64-bit ARM64; Apple Silicon has no 32-bit processes.
 
@@ -23,6 +23,9 @@ export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
 make
 make test
 make test-asm
+make test-host
+make test-meta
+make test-img
 ```
 
 CLI: `build/w32z` reads Forth from stdin, one line at a time. `STATE` persists across lines. After each line it prints `ok` and, if the stack is non-empty, `<depth>`.
@@ -41,9 +44,7 @@ The console protects engine output, commits the full input line on Return, recal
 
 Bootstrap CODE lives in `.text`. The dictionary image is RW (Apple Silicon W^X). Each CFA cell holds a 32-bit offset from the code origin. Separated heads, 157-thread hashed FORTH vocabulary.
 
-Host FIND walks the `CONTEXT` search order. Numbers accept a `$` hex prefix. `SOURCE` and `PARSE` are CODE words. `kernel.fth` adds `'`, `[']`, `[CHAR]`, interpret-only `."`, and wordlists (`WORDLIST` `ALSO` `PREVIOUS` `ONLY` `DEFINITIONS` `FORTH`).
-
-`."` is `34 PARSE TYPE ; IMMEDIATE`: it prints while interpreting (or while compiling a definition, at compile time). Compiled runtime strings are still needed for Meta.f.
+Host FIND walks the `CONTEXT` search order. Numbers accept a `$` hex prefix. `SOURCE` and `PARSE` are CODE words. `kernel.fth` adds `'`, `[']`, `[CHAR]`, compiling `."` / `S"`, `DOES>`, `INCLUDED`, `VOCABULARY`, and wordlists (`WORDLIST` `ALSO` `PREVIOUS` `ONLY` `DEFINITIONS` `FORTH`).
 
 ## Assembler
 
@@ -53,8 +54,22 @@ Infix AArch64 assembler in the style of Win32Forth `486ASM.F` (mnemonic first, c
 cat Win32ForthZ/Kernel/asmarm.fth | build/w32z
 ```
 
-Host `CODE` plants bytes in the RW dictionary; those bytes are not executable. Meta.f will redirect emit with `SET-CODE-C,` / `SET-CODE-HERE`. Syntax and tests: [`Win32ForthZ/Resources/Docs/ASMARM.md`](Win32ForthZ/Resources/Docs/ASMARM.md).
+Host `CODE` plants bytes in the RW dictionary; those bytes are not executable. `meta.fth` binds emit with `SET-CODE-C,` / `SET-CODE-HERE` to `C,-T` / `HERE-T`. Syntax and tests: [`Win32ForthZ/Resources/Docs/ASMARM.md`](Win32ForthZ/Resources/Docs/ASMARM.md).
+
+## Metacompiler
+
+Slim port of original `Meta.f` in `Kernel/meta.fth`. Target kernel is `Kernel/tkernel.fth` (ARM64 CODE + colon interpreter). `make test-meta` writes `build/tkernel.img`. `make test-img` dual-maps it RW+RX and runs `2 3 + .`. Details: [`Win32ForthZ/Resources/Docs/META.md`](Win32ForthZ/Resources/Docs/META.md).
+
+Load the image:
+
+```
+make test-meta
+make build/w32z_img
+./build/w32z_img ./build/tkernel.img
+```
+
+COLD prints `Win32ForthZ tkernel`. `2 3 + .` prints `5`. `HERE .` prints HERE. `ANSWER .` prints `42`. `BYE` exits 0. `WORDS` is not in tkernel yet. FIND currently matches names that are first on their hash thread.
 
 ## Next
 
-Port original `Meta.f` so the kernel can be meta-compiled. Do not start **Win32ForthWin** until that exists.
+Target `:` `;` so the loaded image can compile. Do not start **Win32ForthWin** until that kernel exists.

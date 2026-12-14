@@ -1,6 +1,6 @@
 # Win32ForthZ development status
 
-**Current:** **0.1.0** (build **1**) — Mac kernel, 64Forth-style console, infix AArch64 assembler  
+**Current:** **0.1.0** (build **1**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel  
 **Last updated:** 2026-12-14
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002). Cells are 32-bit inside a 64-bit ARM64 host. The Windows port is a separate project, **Win32ForthWin**, and does not start until this Mac kernel and its meta-compiler exist.
@@ -35,7 +35,7 @@ Needed so the assembler (and later Meta.f) can load on the host:
 
 - **FIND** walks `CONTEXT` (search order), not only `CONTEXT @`. Empty counted names miss without an extra pop (`find_miss0`).
 - **`$` hex prefix** in `number_counted` (`$FF` is 255 regardless of `BASE`).
-- **SOURCE** and **PARSE** CODE words (`forth.s`). `."` is `34 PARSE TYPE ; IMMEDIATE` (prints at interpret / compile time; no compiled string yet).
+- **SOURCE** and **PARSE** CODE words (`forth.s`). Compiling `."` / `S"` use `SLITERAL`.
 - **`'` `[']` `[CHAR]` `LITERAL` `COMPILE`** in `kernel.fth`. `[']` / `[CHAR]` plant `(LIT)` plus a cell; they do not call `LITERAL` (that word is IMMEDIATE and would run while compiling those definitions).
 - **Wordlists:** `WORDLIST` `GET-ORDER` `SET-ORDER` `ALSO` `PREVIOUS` `ONLY` `DEFINITIONS` `FORTH`. `ASSEMBLER` is a `WORDLIST`.
 - **`ALIGN` / `ALIGNED`**.
@@ -43,23 +43,35 @@ Needed so the assembler (and later Meta.f) can load on the host:
 ### Infix AArch64 assembler
 
 - `Kernel/asmarm.fth` — Win32Forth `486ASM.F` syntax (mnemonic first, freestanding commas, `#`, delayed `A;`, `CODE` / `END-CODE`). Encodings from EditForth `asmarm64.fth` tables, not its postfix syntax.
-- Deferred emit: `SET-CODE-C,` / `SET-CODE-HERE` (and C!/@, D,). Meta.f will bind these to `C,-T` / `HERE-T`.
+- Deferred emit: `SET-CODE-C,` / `SET-CODE-HERE` (and C!/@, D,). `meta.fth` binds these to `C,-T` / `HERE-T`.
 - `(OP-S)` does `>R A; R>` so the next mnemonic’s xt is not taken as an operand (fixes `B.EQ @@1` flushed by `NOP`, which SIGBUS’d via `EXECUTE` of a label tag).
 - Unsigned offsets use `TAKE-X` (the leftover value). `EXTRA` returns a leftover *count*.
-- Local labels `@@1` … `@@9`. `LL-NOTE` stores the untagged id so `@@1:` patches matching refs.
+- Local labels `@@1` … `@@9`. `LL-NOTE` stores the untagged id so `@@1:` patches matching refs. `LL-BIND` is `>R A; R>` and walks refs with `BEGIN`/`WHILE` (no Forth `I` / `DO`, because tkernel defines `CODE I`). Unbound `LL-ABS` notes the tag (`DUP IF NIP EXIT THEN DROP DUP LL-NOTE`).
 - Encoding tests `Kernel/asmarm-test.fth` vs `as` goldens: `make test-asm` → `asmarm-test fails 0`.
 - Host `CODE` plants RW dictionary bytes; Apple Silicon W^X means those bytes are not executable.
 - Doc: `Resources/Docs/ASMARM.md`.
 
+### Slim metacompiler and loadable tkernel (this checkpoint)
+
+Host kernel now has `DOES>`, compiling `."` / `S"`, `POSTPONE` / `SLITERAL`, `INCLUDED` / `REFILL` / `SAVE2`, `VOCABULARY`, `ONLY` (FORTH-WORDLIST remains searchable), `+TO`. `nfa_from_cfa` walks CONTEXT, CURRENT, and FORTH-WORDLIST so VALUE/VOCABULARY `DOES>` still runs when META words are not in CONTEXT. `make test-host` runs `Kernel/host-test.fth` (DOES>, VOCABULARY, POSTPONE, INCLUDED, VALUE/TO).
+
+- `Kernel/meta.fth` — slim Meta.f: vocs META/TARGET/TRANSITION/FORWARD, IMAGE/HIMAGE, HEADER, CODE, `:`, DUAL-SAVE. Target NEXT uses `X25`. META `:` is last so host `:` stays visible for `.UNRESOLVED`.
+- `Kernel/tkernel.fth` — ARM64 target kernel: runtime, CODE primitives, colon `WORD` `FIND` `NUMBER?` `INTERPRET` `QUIT` `COLD`, `EMIT`/`TYPE`/`ACCEPT`/`.`. `' (S") RESOLVES <(S")>` and `' (.") RESOLVES <(.")>`. `(.")` is `R> COUNT … TYPE` (it must not use `(S")`, which walks X19). Original `Fkernel.f` is x86 and is not loaded.
+- `make test-meta` writes `build/tkernel.img` (~10896 APP + ~3072 heads). `.UNRESOLVED` prints `No words Unresolved`.
+- Dual-map loader `build/w32z_img` (`tkernel_load.c` + `tkernel_enter.s`): RW dictionary (x25) plus RX alias (x27) via `mach_vm_remap`, codesigned with `tools/w32z_img.entitlements`. Heads are copied to origin+`SSEPARATION`. `make test-img` runs `printf '2 3 + .\nBYE\n' | build/w32z_img build/tkernel.img` and prints `5`, then exits 0 on `BYE` / EOF.
+- Interactive: `./build/w32z_img ./build/tkernel.img`. COLD prints `Win32ForthZ tkernel`. `3 .` prints `3`; `HERE .` prints HERE; `here .` is uppercased; `ANSWER .` prints `42` (`42 CONSTANT ANSWER` at the end of tkernel).
+- Target `#HASH` uses unsigned `U/` so it matches host `udiv` (needed for names whose hash has the high bit set, including `ANSWER`). `?UPPERCASE` stores through the character address. FIND miss is `str 0`; INTERPRET keeps the counted string for `NUMBER?` and for `name ?`. FIND currently matches names that are first on their hash thread; later names on a thread (for example `2*` and `C@` behind `TV`) can miss.
+- `?CONDITION` consumes its flag (`TRUE - IF … THEN`); host `ABORT` does not.
+- `SAVE2` / `(INCLUDED)` copy the path onto the CPU stack. Image `SCRATCH` (0x800) is the outer interpreter’s RETC cell.
+- Doc: `Resources/Docs/META.md`.
+
 ### Not yet
 
-- Meta-compiler port from original `Meta.f` (next). Do not start **Win32ForthWin** until that exists.
-- Compiled `."` / `S"`, `DOES>`, `INCLUDED`, `CATCH`. Host `."` is interpret-only.
+- Target `:` `;` `HEADER` so the loaded image can define new words.
+- FIND walk of later names on a hash thread (`2*`, `C@`).
 - Win32Forth editor (WinEd/WinView).
-- File words in the kernel (`INCLUDE` / Forth `FLOAD`); Tools FLOAD is host-side for now.
-- Interactive `KEY` (stub returns −1).
-- AutoLoad at startup.
-- Win32ForthWin (Windows ARM64 32-bit Forth), then x86 via the EditForthWin ARM→x86 translator.
+- `CATCH`. AutoLoad at startup. `WORDS` is not in tkernel yet.
+- Win32ForthWin (Windows ARM64 32-bit Forth), then x86 via the EditForthWin ARM→x86 translator. Do not start Win32ForthWin until the Mac kernel meta-compiles.
 
 ### Build
 
@@ -70,8 +82,11 @@ export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
 make
 make test
 make test-asm
+make test-host
+make test-meta
+make test-img
 xcodebuild -project Win32ForthZ.xcodeproj -scheme Win32ForthZ -configuration Debug -derivedDataPath DerivedData build
 open DerivedData/Build/Products/Debug/Win32ForthZ.app
 ```
 
-ANS Forth only as far as original Win32Forth already was. Next checkpoint: port `Meta.f` so the kernel can be meta-compiled.
+ANS Forth only as far as original Win32Forth already was. Next checkpoint: target `:` / `;` so the loaded image can compile.

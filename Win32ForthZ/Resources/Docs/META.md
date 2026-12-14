@@ -1,0 +1,217 @@
+# Win32ForthZ metacompiler
+
+Public-domain slim port of Win32Forth `Meta.f` (Andrew McKewan, November 1995).
+It runs on the Mac host kernel and writes a dual APP+SYS image
+(`build/tkernel.img`). Target code is AArch64, assembled with
+`Kernel/asmarm.fth`. Original `Fkernel.f` is x86 and is not loaded.
+
+Cells are 32-bit. Target addresses are offsets from image origin `X25`.
+
+## Load
+
+From the project folder:
+
+```
+export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+make test-meta
+```
+
+That loads `asmarm.fth`, `meta.fth`, and `tkernel.fth` via `meta-run.fth`,
+then checks that `build/tkernel.img` is non-empty.
+
+Manual:
+
+```
+build/w32z < Win32ForthZ/Kernel/meta-run.fth
+```
+
+A passing run prints `Metacompiler Loaded`, target HERE sizes,
+`No words Unresolved`, and the byte counts written to `build/tkernel.img`.
+
+## Files
+
+| File | Role |
+|---|---|
+| `Kernel/meta.fth` | Metacompiler (vocs, dual buffers, HEADER, CODE, `:`, DUAL-SAVE) |
+| `Kernel/tkernel.fth` | ARM64 target kernel: boot cells, runtime, CODE primitives, colon interpreter, `DUAL-SAVE` |
+| `Kernel/meta-run.fth` | `INCLUDED` of assembler + meta + tkernel |
+| `Kernel/asmarm.fth` | Infix AArch64 assembler (`SET-CODE-*` bound to `C,-T` / `HERE-T`) |
+| `Kernel/tkernel_load.c` | Dual-map loader: file → RW mmap, heads at `SSEPARATION`, RX alias |
+| `Kernel/tkernel_enter.s` | Enter image: x25=RW, x27=RX, IP=ENTRY, DSP/RSP from SP0/RP0 |
+| `tools/w32z_img.entitlements` | `allow-jit` and `allow-unsigned-executable-memory` |
+
+## Search orders
+
+Four vocabularies, same names as original Meta.f: META, TARGET, TRANSITION,
+FORWARD.
+
+| Word | Search order |
+|---|---|
+| `IN-FORTH` | FORTH |
+| `IN-META` | FORTH META (CURRENT=META) |
+| `IN-TRANSITION` | TRANSITION TARGET FORWARD (`3 SET-ORDER`) |
+
+`IN-TRANSITION` uses the wordlist constants rather than `ONLY FORWARD ALSO
+TARGET ALSO TRANSITION`. After `ONLY FORWARD`, TARGET and TRANSITION live
+in FORTH, so a VOCABULARY `DOES>` walk that only searched CONTEXT used to
+miss and leave CONTEXT as FORWARD.
+
+`]` (target colon compiler) switches to `IN-TRANSITION`. Host helpers such
+as VALUE ORIGIN stay findable because `nfa_from_cfa` also walks CURRENT and
+FORTH-WORDLIST.
+
+## Dual image
+
+`IMAGE` / `HIMAGE` are 64 KB host buffers. Target DP is `DP-T` (APP) and
+`DP-H` (heads, origin + `SSEPARATION`).
+
+| Word | Effect |
+|---|---|
+| `THERE` | `taddr ORIGIN - IMAGE +` — host address of a target APP cell |
+| `ADDR-H` | host address of a target header cell |
+| `C,-T` `,-T` `S,-T` | store into APP |
+| `C,-H` `,-H` `S,-H` | store into heads |
+| `DUAL-SAVE` | `Haddr Hlen Daddr Dlen` then `BL WORD` filename; calls host `SAVE2` |
+
+`SAVE2` writes dictionary bytes then header bytes through `w32z_host_save2`.
+The path is copied onto the CPU stack. Image offset `SCRATCH` (0x800) is the
+outer interpreter’s one-cell RETC buffer; a path copy there used to smash
+that cell and NEXT into the filename.
+
+`S,-T` / `S,-H` use `BEGIN DUP WHILE` (this kernel’s `0 0 DO` does not run
+zero times).
+
+## Assembler bind
+
+After the buffers exist:
+
+```
+' HERE-T SET-CODE-HERE
+' C,-T   SET-CODE-C,
+' ,-T    SET-CODE-D,
+```
+
+ASSEMBLER `NEXT` for the target is image-relative (`X25`), matching target
+CFA cells. Host `asmarm.fth` `NEXT` uses `X27` (W^X code origin) and is left
+alone.
+
+## Defining words
+
+`HEADER` builds a separated head in HIMAGE (OFA, name, count, view, LFA,
+cfa-ptr) and hashes into `FORTH-THREADS`.
+
+`TARGET-CREATE` also `CREATE`s a host TARGET word whose `DOES>` plants the
+target CFA (`MAKE-CODE`).
+
+`CODE` / `LABEL` / `CREATE` / `VARIABLE` / `CONSTANT` / `:` are META words.
+Host `CREATE`/`CONSTANT` are aliased as `HCREATE`/`HCONSTANT` before META
+redefines those names (this kernel does not SMUDGE). `T-IN` is `FORTH
+VARIABLE T-IN META` so it stays a host VARIABLE after META `VARIABLE`
+exists.
+
+META `:` is the last definition in `meta.fth`, so host `:` remains visible
+for `.UNRESOLVED` and friends.
+
+Transition words (`T: IF THEN ; ." S"` …) compile target control flow and
+strings. Unresolved target names become FORWARD links.
+
+## Host requirements
+
+Already on the Mac kernel before `meta.fth` loads:
+
+- `DOES>` (VALUE, VOCABULARY, TARGET `DOES>`)
+- `INCLUDED` / `REFILL` / `(INCLUDED)`
+- `SAVE2`
+- `POSTPONE` / `SLITERAL`
+- `VOCABULARY` / `WORDLIST` / `SET-ORDER`
+- Compiling `."` / `S"`
+- `ONLY` leaves `FORTH-WORDLIST` in the search order
+- Infix assembler with `SET-CODE-*`
+
+## Target kernel (`tkernel.fth`)
+
+Boot cells at origin 0:
+
+```
+ORIG, MAGIC# (26350037), APPSIZE, AACTUAL, SYSSIZE, SACTUAL, SSEPARATION, ENTRY
+```
+
+`AACTUAL` / `SACTUAL` are filled in before `DUAL-SAVE`.
+
+Runtime: `DOCOL` `DOVAR` `DOCON`.
+
+CODE: `UNNEST` `EXIT` `LIT` `EXECUTE` `NOOP` `BRANCH` `?BRANCH` `(DO)` `(LOOP)`
+`UNLOOP` `I` `LEAVE`, stack (`DROP` … `TUCK`, `>R` `R>` `R@`), memory
+(`@` `!` `+!` `C@` `C!`), ALU and compares, `CELL+` `CELLS`, `(S")`.
+
+Colon: `WORD` `FIND` `NUMBER?` `INTERPRET` `QUIT` `COLD`, plus `TYPE` `EMIT`
+`ACCEPT` `.` `U.` and `VARIABLE` / `CONSTANT`. `' (S") RESOLVES <(S")>` and
+`' (.") RESOLVES <(.")>`. `(.")` is `R> COUNT 2DUP + 1+ ALIGNED >R TYPE`.
+
+`?BRANCH` / `BRANCH` offsets match Meta.f `?>MARK` (offset relative to the
+offset cell). `(DO)` consumes the leave cell after its CFA; `(LOOP)` takes
+a backward offset to the body.
+
+Current image: APP ~10896 bytes, heads ~3072 bytes. `make test-img` loads
+the dual RW+RX map and prints `5` for `2 3 + .`.
+
+`@` / `!` / `C@` / `C!` use `ADD Xn, X25, Wt, UXTW` then a `[Xn]` load/store
+(`STR` / `LDRB` have no UXTW form in `asmarm.fth` yet).
+
+Target `#HASH` uses unsigned `U/` so the modulus matches host `udiv`.
+`?UPPERCASE` stores through the character address (`OVER DUP C@` … `SWAP C!`).
+
+System area (origin-relative, same as the host kernel so the loader can
+plant I/O and stacks):
+
+| Offset | Cell |
+|---|---|
+| 0x00 … 0x1C | ORIG, MAGIC#, APPSIZE, AACTUAL, SYSSIZE, SACTUAL, SSEPARATION, ENTRY |
+| 0x80 / 0x88 / 0x90 / 0x98 | HOST_EMIT / HOST_KEY / HOST_KEYQ / HOST_RETC |
+| 0x100 / 0x104 | DP / SDP |
+| 0x108 / 0x10C / 0x110 | >IN / STATE / BASE |
+| 0x11C / 0x120 | CURRENT / CONTEXT (16 cells) |
+| 0x184 / 0x188 | SP0 / RP0 |
+| 0x200 / 0x320 | POCKET / TIB |
+| 0x1000 | first CODE |
+
+`FIND` is `( str -- str 0 | cfa flag )`. INTERPRET does `FIND ?DUP` then
+`STATE @ =` (compile non-immediate, execute immediate or interpreting).
+A miss keeps the counted string for `NUMBER?` and for `name ?`. COLD sets
+`DECIMAL`, prints `Win32ForthZ tkernel`, and enters `QUIT`. `42 CONSTANT
+ANSWER` at the end of tkernel is a load-time smoke (`ANSWER .` prints 42).
+FIND currently matches names that are first on their hash thread; later
+names on a thread (for example `2*` and `C@` behind `TV`) can miss.
+
+## Dual-map loader
+
+`make test-img` builds `build/w32z_img` and runs:
+
+```
+printf '2 3 + .\nBYE\n' | build/w32z_img build/tkernel.img
+```
+
+The file is APP bytes then heads. The loader maps 1 MB RW (x25), copies APP
+at origin 0 and heads at origin+`SSEPARATION`, then `mach_vm_remap`s the
+same pages RX (x27). NEXT loads the CFA cell from x25 and `BR`s through x27.
+It plants C `img_emit` / `img_key` / `img_keyq` / `w32z_img_retc` at the
+HOST_* cells, and `SP0=MAP_SIZE-0x2000`, `RP0=MAP_SIZE-0x1000`. `img_key`
+treats EOF as `exit(0)` so a piped `BYE` or end-of-input does not loop
+`ok` forever.
+
+Interactive:
+
+```
+export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer
+make test-meta
+make build/w32z_img
+./build/w32z_img ./build/tkernel.img
+```
+
+macOS may show a security dialog on the first codesigned `w32z_img` run.
+
+## Next
+
+Target `:` `;` `HEADER` so the loaded image can define words. FIND of later
+names on a hash thread is still open. Win32ForthWin starts after that
+kernel exists.

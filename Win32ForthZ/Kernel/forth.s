@@ -20,6 +20,7 @@
         .globl  _w32z_vm_boot
         .globl  _w32z_vm_eval
         .globl  _w32z_vm_depth
+        .globl  _w32z_vm_interpret_tib
 
         .equ    CELL, 4
         .equ    MAGICN, 26350037
@@ -31,6 +32,9 @@
         .equ    HOST_KEY,  0x88
         .equ    HOST_KEYQ, 0x90
         .equ    HOST_RETC, 0x98
+        .equ    HOST_INCLUDED, 0xA0
+        .equ    HOST_SAVE2,    0xA8
+        .equ    HOST_REFILL,   0xB0
 
         .equ    V_DP,       0x100
         .equ    V_SDP,      0x104
@@ -57,7 +61,8 @@
         .equ    POCKET,     0x200
         .equ    TIB,        0x320
         .equ    TIB_SIZE,   1024
-        .equ    SCRATCH,    0x800
+        .equ    SCRATCH,    0x800           // one-cell IP for interp_exec RETC
+        .equ    PATHBUF_N,  272             // CPU-stack path copy (not SCRATCH)
         .equ    CODE_OFF,   0x1000
         .equ    SYS_SEP,    (768 * 1024)
 
@@ -149,6 +154,46 @@ _w32z_vm_depth:
 1:      mov     w0, wzr
         ret
 
+_w32z_vm_interpret_tib:
+        stp     x29, x30, [sp, #-16]!
+        stp     x19, x20, [sp, #-16]!
+        stp     x21, x22, [sp, #-16]!
+        stp     x23, x24, [sp, #-16]!
+        stp     x25, x26, [sp, #-16]!
+        stp     x27, x28, [sp, #-16]!
+        adrp    x2, _g_image@PAGE
+        ldr     x25, [x2, _g_image@PAGEOFF]
+        cbz     x25, itib_fail
+        adrp    x0, interp_x29@PAGE
+        ldr     x1, [x0, interp_x29@PAGEOFF]
+        adrp    x0, interp_x30@PAGE
+        ldr     x2, [x0, interp_x30@PAGEOFF]
+        stp     x1, x2, [sp, #-16]!
+        ldr     x1, [x25, #HOST_RETC]
+        str     x1, [sp, #-16]!
+        bl      vm_load
+        bl      interp_enter
+        bl      vm_save
+        ldr     x1, [sp], #16
+        str     x1, [x25, #HOST_RETC]
+        ldp     x1, x2, [sp], #16
+        adrp    x0, interp_x29@PAGE
+        str     x1, [x0, interp_x29@PAGEOFF]
+        adrp    x0, interp_x30@PAGE
+        str     x2, [x0, interp_x30@PAGEOFF]
+        mov     w0, wzr
+        b       itib_out
+itib_fail:
+        mov     w0, #-1
+itib_out:
+        ldp     x27, x28, [sp], #16
+        ldp     x25, x26, [sp], #16
+        ldp     x23, x24, [sp], #16
+        ldp     x21, x22, [sp], #16
+        ldp     x19, x20, [sp], #16
+        ldp     x29, x30, [sp], #16
+        ret
+
         .data
         .align  3
 saved_dsp:      .quad   0
@@ -164,6 +209,7 @@ lit_cfa_rel:    .word   0
 docol_code_off: .word   0
 docon_code_off: .word   0
 dovar_code_off: .word   0
+dodoes_code_off:.word   0
 zbranch_cfa_rel:.word   0
 branch_cfa_rel: .word   0
 ido_cfa_rel:    .word   0
@@ -222,6 +268,15 @@ boot_image:
         add     x0, x0, _w32z_host_keyq@PAGEOFF
         str     x0, [x25, #HOST_KEYQ]
         str     xzr, [x25, #HOST_RETC]
+        adrp    x0, _w32z_host_included@PAGE
+        add     x0, x0, _w32z_host_included@PAGEOFF
+        str     x0, [x25, #HOST_INCLUDED]
+        adrp    x0, _w32z_host_save2@PAGE
+        add     x0, x0, _w32z_host_save2@PAGEOFF
+        str     x0, [x25, #HOST_SAVE2]
+        adrp    x0, _w32z_host_refill@PAGE
+        add     x0, x0, _w32z_host_refill@PAGEOFF
+        str     x0, [x25, #HOST_REFILL]
 
         sub     x0, x26, #0x2000
         str     w0, [x25, #V_SP0]
@@ -685,6 +740,8 @@ interp_found:
         bl      compile_xt
         b       interp_loop
 interp_exec:
+        // Plant RETC at SCRATCH so a CODE/colon word NEXTs back to C.
+        // Path copies in (INCLUDED)/SAVE2 must not use this cell.
         adrp    x1, retc_cfa_rel@PAGE
         ldr     w1, [x1, retc_cfa_rel@PAGEOFF]
         mov     w2, #SCRATCH
@@ -823,6 +880,11 @@ patch_from_names:
         sub     x0, x0, x27
         adrp    x1, dovar_code_off@PAGE
         str     w0, [x1, dovar_code_off@PAGEOFF]
+        adrp    x0, p_dodoes@PAGE
+        add     x0, x0, p_dodoes@PAGEOFF
+        sub     x0, x0, x27
+        adrp    x1, dodoes_code_off@PAGE
+        str     w0, [x1, dodoes_code_off@PAGEOFF]
         ldp     x29, x30, [sp], #16
         ret
 
@@ -1998,6 +2060,288 @@ p_twodrop:
         NEXT
 p_twodrop_end:
 
+p_twoswap:
+        ldr     w0, [x22]
+        ldr     w1, [x22, #4]
+        ldr     w2, [x22, #8]
+        str     w0, [x22, #8]
+        str     w20, [x22, #4]
+        str     w2, [x22]
+        mov     w20, w1
+        NEXT
+p_twoswap_end:
+
+p_wfetch:
+        ldrh    w20, [x25, w20, uxtw]
+        NEXT
+p_wfetch_end:
+
+p_wstore:
+        ldr     w0, [x22], #4
+        strh    w0, [x25, w20, uxtw]
+        DPOP
+        NEXT
+p_wstore_end:
+
+p_hash:
+        mov     w2, w20
+        ldr     w1, [x22], #4
+        ldr     w0, [x22], #4
+        DPOP
+        stp     x29, x30, [sp, #-16]!
+        bl      hash_threads
+        ldp     x29, x30, [sp], #16
+        DPUSH
+        mov     w20, w0
+        NEXT
+p_hash_end:
+
+p_number:
+        mov     w5, w20
+        ldr     w4, [x22], #4
+        DPOP
+        cmp     w5, #255
+        b.ls    1f
+        mov     w5, #255
+1:      add     x0, x25, #POCKET
+        strb    w5, [x0]
+        add     x1, x0, #1
+        add     x2, x25, w4, uxtw
+        mov     w3, w5
+2:      cbz     w3, 3f
+        ldrb    w6, [x2], #1
+        strb    w6, [x1], #1
+        sub     w3, w3, #1
+        b       2b
+3:      mov     w0, #POCKET
+        stp     x29, x30, [sp, #-16]!
+        bl      number_counted
+        ldp     x29, x30, [sp], #16
+        DPUSH
+        mov     w20, w0
+        DPUSH
+        cmp     w1, #0
+        csetm   w20, ne
+        NEXT
+p_number_end:
+
+// w7=cfa, w2=wid -> w0=nfa or 0. Clobbers w9-w13.
+nfa_in_wid:
+        cbz     w2, 2f
+        mov     w9, #HASH_THREADS
+        mov     w10, w2
+1:      cbz     w9, 2f
+        ldr     w11, [x25, w10, uxtw]
+10:     cbz     w11, 11f
+        sub     w12, w11, #5
+        add     w13, w12, #9
+        ldr     w13, [x25, w13, uxtw]
+        cmp     w13, w7
+        b.eq    3f
+        ldr     w11, [x25, w11, uxtw]
+        b       10b
+11:     add     w10, w10, #4
+        sub     w9, w9, #1
+        b       1b
+2:      mov     w0, wzr
+        ret
+3:      mov     w0, w12
+        ret
+
+nfa_from_cfa:
+        stp     x29, x30, [sp, #-16]!
+        mov     w7, w0
+        mov     w8, wzr
+1:      cmp     w8, #16
+        b.hs    4f
+        lsl     w1, w8, #2
+        add     w1, w1, #V_CONTEXT
+        ldr     w2, [x25, w1, uxtw]
+        cbz     w2, 2f
+        bl      nfa_in_wid
+        cbnz    w0, 3f
+2:      add     w8, w8, #1
+        b       1b
+4:      ldr     w2, [x25, #V_CURRENT]
+        bl      nfa_in_wid
+        cbnz    w0, 3f
+        ldr     w2, [x25, #V_FORTHWID]
+        bl      nfa_in_wid
+3:      ldp     x29, x30, [sp], #16
+        ret
+
+p_dodoes:
+        DPUSH
+        sub     x0, x21, x25
+        add     w20, w0, #4
+        sub     x1, x19, x25
+        str     w1, [x23, #-4]!
+        stp     x29, x30, [sp, #-16]!
+        bl      nfa_from_cfa
+        ldp     x29, x30, [sp], #16
+        cbz     w0, 1f
+        add     w1, w0, #1
+        ldr     w1, [x25, w1, uxtw]
+        add     x19, x25, w1, uxtw
+        NEXT
+1:      ldr     w0, [x23], #4
+        add     x19, x25, w0, uxtw
+        NEXT
+p_dodoes_end:
+
+p_pdoes:
+        ldr     w0, [x25, #V_LAST]
+        sub     x1, x19, x25
+        add     w2, w0, #1
+        str     w1, [x25, w2, uxtw]
+        add     w2, w0, #9
+        ldr     w3, [x25, w2, uxtw]
+        adrp    x1, dodoes_code_off@PAGE
+        ldr     w4, [x1, dodoes_code_off@PAGEOFF]
+        str     w4, [x25, w3, uxtw]
+        ldr     w0, [x23], #4
+        add     x19, x25, w0, uxtw
+        NEXT
+p_pdoes_end:
+
+p_included:
+        mov     w2, w20
+        ldr     w1, [x22], #4
+        DPOP
+        cmp     w2, #(MAXBUFFER - 1)
+        b.ls    1f
+        mov     w2, #(MAXBUFFER - 1)
+1:      stp     x29, x30, [sp, #-16]!
+        sub     sp, sp, #PATHBUF_N
+        mov     x3, sp
+        add     x4, x25, w1, uxtw
+        mov     w5, w2
+2:      cbz     w5, 3f
+        ldrb    w6, [x4], #1
+        strb    w6, [x3], #1
+        sub     w5, w5, #1
+        b       2b
+3:      strb    wzr, [x3]
+        bl      vm_save
+        mov     x0, sp
+        ldr     x1, [x25, #HOST_INCLUDED]
+        cbz     x1, 4f
+        blr     x1
+        b       5f
+4:      mov     w0, #-1
+5:      mov     w28, w0
+        bl      vm_load
+        add     sp, sp, #PATHBUF_N
+        ldp     x29, x30, [sp], #16
+        DPUSH
+        mov     w20, w28
+        NEXT
+p_included_end:
+
+p_refill:
+        stp     x29, x30, [sp, #-16]!
+        ldr     x0, [x25, #HOST_REFILL]
+        cbz     x0, 1f
+        blr     x0
+        b       2f
+1:      mov     w0, wzr
+2:      ldp     x29, x30, [sp], #16
+        DPUSH
+        mov     w20, w0
+        NEXT
+p_refill_end:
+
+p_save2:
+        mov     w6, w20
+        ldr     w5, [x22], #4
+        ldr     w4, [x22], #4
+        ldr     w3, [x22], #4
+        ldr     w2, [x22], #4
+        ldr     w1, [x22], #4
+        DPOP
+        cmp     w6, #(MAXBUFFER - 1)
+        b.ls    1f
+        mov     w6, #(MAXBUFFER - 1)
+1:      stp     x29, x30, [sp, #-16]!
+        sub     sp, sp, #PATHBUF_N
+        mov     x7, sp
+        add     x8, x25, w5, uxtw
+        mov     w9, w6
+2:      cbz     w9, 3f
+        ldrb    w10, [x8], #1
+        strb    w10, [x7], #1
+        sub     w9, w9, #1
+        b       2b
+3:      strb    wzr, [x7]
+        mov     w0, w1
+        mov     w1, w2
+        mov     w2, w3
+        mov     w3, w4
+        mov     x4, sp
+        ldr     x5, [x25, #HOST_SAVE2]
+        cbz     x5, 4f
+        blr     x5
+        b       5f
+4:      mov     w0, #-1
+5:      add     sp, sp, #PATHBUF_N
+        ldp     x29, x30, [sp], #16
+        DPUSH
+        mov     w20, w0
+        NEXT
+p_save2_end:
+
+p_search_wordlist:
+        mov     w6, w20
+        ldr     w5, [x22], #4
+        ldr     w4, [x22], #4
+        DPOP
+        cmp     w5, #NAME_MAX
+        b.ls    1f
+        mov     w5, #NAME_MAX
+1:      add     x0, x25, #POCKET
+        strb    w5, [x0]
+        add     x1, x0, #1
+        add     x2, x25, w4, uxtw
+        mov     w3, w5
+2:      cbz     w3, 3f
+        ldrb    w7, [x2], #1
+        strb    w7, [x1], #1
+        sub     w3, w3, #1
+        b       2b
+3:      strb    wzr, [x1]
+        sub     sp, sp, #64
+        mov     x1, sp
+        add     x2, x25, #V_CONTEXT
+        mov     w0, #16
+4:      ldr     w3, [x2], #4
+        str     w3, [x1], #4
+        subs    w0, w0, #1
+        b.ne    4b
+        str     w6, [x25, #V_CONTEXT]
+        str     wzr, [x25, #(V_CONTEXT + 4)]
+        mov     w0, #POCKET
+        stp     x29, x30, [sp, #-16]!
+        bl      find_counted
+        ldp     x29, x30, [sp], #16
+        mov     x3, sp
+        add     x2, x25, #V_CONTEXT
+        mov     w4, #16
+5:      ldr     w5, [x3], #4
+        str     w5, [x2], #4
+        subs    w4, w4, #1
+        b.ne    5b
+        add     sp, sp, #64
+        cbz     w1, 6f
+        DPUSH
+        mov     w20, w0
+        DPUSH
+        mov     w20, w1
+        NEXT
+6:      DPUSH
+        mov     w20, wzr
+        NEXT
+p_search_wordlist_end:
+
 // ----------------------------------------------------------------------
 // Boot table: name, start, end, immflag
 // ----------------------------------------------------------------------
@@ -2135,6 +2479,16 @@ n_MAX:          .asciz  "MAX"
 n_MIN:          .asciz  "MIN"
 n_2DUP:         .asciz  "2DUP"
 n_2DROP:        .asciz  "2DROP"
+n_2SWAP:        .asciz  "2SWAP"
+n_WF:           .asciz  "W@"
+n_WS:           .asciz  "W!"
+n_HASH:         .asciz  "#HASH"
+n_NUMBER:       .asciz  "(NUMBER)"
+n_DOES:         .asciz  "(DOES)"
+n_INCLUDED:     .asciz  "(INCLUDED)"
+n_REFILL:       .asciz  "REFILL"
+n_SAVE2:        .asciz  "SAVE2"
+n_SWL:          .asciz  "SEARCH-WORDLIST"
 
         .align  3
 boot_tab:
@@ -2262,6 +2616,16 @@ boot_tab:
         BT      n_MIN, p_min, p_min_end, 0
         BT      n_2DUP, p_twodup, p_twodup_end, 0
         BT      n_2DROP, p_twodrop, p_twodrop_end, 0
+        BT      n_2SWAP, p_twoswap, p_twoswap_end, 0
+        BT      n_WF, p_wfetch, p_wfetch_end, 0
+        BT      n_WS, p_wstore, p_wstore_end, 0
+        BT      n_HASH, p_hash, p_hash_end, 0
+        BT      n_NUMBER, p_number, p_number_end, 0
+        BT      n_DOES, p_pdoes, p_pdoes_end, 0
+        BT      n_INCLUDED, p_included, p_included_end, 0
+        BT      n_REFILL, p_refill, p_refill_end, 0
+        BT      n_SAVE2, p_save2, p_save2_end, 0
+        BT      n_SWL, p_search_wordlist, p_search_wordlist_end, 0
         .quad   0
 
         .text

@@ -43,7 +43,10 @@ size_t kernel_image_size(void) { return g_image_size; }
 
 void w32z_host_emit(int c) {
     if (emit_fn) emit_fn(c);
-    else putchar(c);
+    else {
+        putchar(c);
+        if (c == '\n') fflush(stdout);
+    }
 }
 
 int w32z_host_key(void) {
@@ -106,4 +109,97 @@ int kernel_eval(const char *line, size_t n) {
 
 int kernel_data_depth(void) {
     return w32z_vm_depth();
+}
+
+#define TIB         0x320
+#define TIB_SIZE    1024
+#define V_TIN       0x108
+#define V_SOURCEA   0x160
+#define V_SOURCEL   0x164
+#define MAX_INC     8
+
+static FILE *inc_fp;
+static FILE *inc_stack[MAX_INC];
+static int inc_depth;
+
+int w32z_host_refill(void) {
+    uint8_t *img;
+    uint8_t *tib;
+    size_t n;
+
+    if (!g_image || !inc_fp) return 0;
+    img = (uint8_t *)g_image;
+    tib = img + TIB;
+    if (!fgets((char *)tib, TIB_SIZE, inc_fp)) {
+        tib[0] = 0;
+        *(uint32_t *)(img + V_SOURCEL) = 0;
+        *(uint32_t *)(img + V_SOURCEA) = TIB;
+        *(uint32_t *)(img + V_TIN) = 0;
+        return 0;
+    }
+    n = strlen((char *)tib);
+    while (n && (tib[n - 1] == '\n' || tib[n - 1] == '\r')) {
+        tib[--n] = 0;
+    }
+    *(uint32_t *)(img + V_SOURCEL) = (uint32_t)n;
+    *(uint32_t *)(img + V_SOURCEA) = TIB;
+    *(uint32_t *)(img + V_TIN) = 0;
+    return -1;
+}
+
+int w32z_host_included(const char *path) {
+    FILE *fp;
+    uint8_t *img;
+    uint8_t tib_save[TIB_SIZE];
+    uint32_t tin, sa, sl;
+
+    if (!g_image || !path || !path[0]) return -1;
+    fp = fopen(path, "r");
+    if (!fp) return -1;
+    if (inc_depth >= MAX_INC) {
+        fclose(fp);
+        return -1;
+    }
+    img = (uint8_t *)g_image;
+    memcpy(tib_save, img + TIB, TIB_SIZE);
+    tin = *(uint32_t *)(img + V_TIN);
+    sa = *(uint32_t *)(img + V_SOURCEA);
+    sl = *(uint32_t *)(img + V_SOURCEL);
+
+    inc_stack[inc_depth++] = inc_fp;
+    inc_fp = fp;
+    while (w32z_host_refill()) {
+        w32z_vm_interpret_tib();
+    }
+    fclose(fp);
+    inc_fp = inc_stack[--inc_depth];
+
+    memcpy(img + TIB, tib_save, TIB_SIZE);
+    *(uint32_t *)(img + V_TIN) = tin;
+    *(uint32_t *)(img + V_SOURCEA) = sa;
+    *(uint32_t *)(img + V_SOURCEL) = sl;
+    return 0;
+}
+
+int w32z_host_save2(uint32_t haddr, uint32_t hlen,
+                    uint32_t daddr, uint32_t dlen, const char *path) {
+    uint8_t *img;
+    FILE *fp;
+
+    if (!g_image || !path || !path[0]) return -1;
+    img = (uint8_t *)g_image;
+    if ((uint64_t)daddr + dlen > g_image_size) return -1;
+    if ((uint64_t)haddr + hlen > g_image_size) return -1;
+    fp = fopen(path, "wb");
+    if (!fp) return -1;
+    if (dlen && fwrite(img + daddr, 1, dlen, fp) != dlen) {
+        fclose(fp);
+        return -1;
+    }
+    if (hlen && fwrite(img + haddr, 1, hlen, fp) != hlen) {
+        fclose(fp);
+        return -1;
+    }
+    if (fclose(fp)) return -1;
+    return 0;
 }

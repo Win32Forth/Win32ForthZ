@@ -168,12 +168,16 @@ VARIABLE LL-N
     OVER OVER - 4 / $7FFFF AND 5 LSHIFT R> OR SWAP INST! DROP
   ELSE R> DROP 2DROP THEN ;
 
+\ Do not use I / DO here: after tkernel CODE I, I is the target word.
+\ >R A; R> so a pending mnemonic's extras (e.g. STR's -4) do not steal n.
 : LL-BIND  ( n -- )
-  A;  CODE-HERE OVER CELLS LL-ADDR + !
-  LL-N @ ?DUP IF 0 DO
-    LL-LAB I CELLS + @ OVER =
-    IF  CODE-HERE  LL-LOC I CELLS + @  LL-PATCH1  THEN
-  LOOP THEN DROP ;
+  >R A; R>
+  CODE-HERE OVER CELLS LL-ADDR + !
+  0 BEGIN DUP LL-N @ < WHILE
+    2DUP LL-LAB SWAP CELLS + @ =
+    IF CODE-HERE OVER CELLS LL-LOC + @ LL-PATCH1 THEN
+    1+
+  REPEAT 2DROP ;
 
 : LL-NOTE  ( lab -- )
   LL-N @ 64 < IF
@@ -182,11 +186,12 @@ VARIABLE LL-N
     1 LL-N +!
   THEN DROP ;
 
+\ Unbound: note the tag, not the 0 fetched from LL-ADDR.
 : LL-ABS  ( x -- addr | tag )
   DUP LL? IF
     DUP LL-N> CELLS LL-ADDR + @
-    ?DUP IF NIP EXIT THEN
-    DUP LL-NOTE
+    DUP IF NIP EXIT THEN
+    DROP DUP LL-NOTE
   THEN ;
 
 \ ----------------------------------------------------------------------

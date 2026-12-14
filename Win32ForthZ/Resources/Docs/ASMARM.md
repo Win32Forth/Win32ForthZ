@@ -22,8 +22,8 @@ cat Win32ForthZ/Kernel/asmarm.fth Win32ForthZ/Kernel/asmarm-test.fth | build/w32
 
 The Mac Swift console Tools → FLOAD can load `asmarm.fth`. Host `CODE`
 plants bytes in the RW dictionary; Apple Silicon W^X means those bytes
-are not executable. Meta.f will redirect emit into the target APP image
-and the later load path will run them.
+are not executable. `meta.fth` binds `SET-CODE-C,` / `SET-CODE-HERE` to
+`C,-T` / `HERE-T` so CODE bytes go into the target APP image.
 
 A passing test run prints `ASMARM loaded ...` then `asmarm-test fails 0`.
 
@@ -46,6 +46,8 @@ CODE DROP
 | Extended register | `ADD X21 , X25 , W0 , UXTW`  `LDR W20 , [X25] W20 UXTW` |
 | Local labels | `B.EQ @@1`  `@@1:`  (`@@1` … `@@9`) |
 | Branch | `BR X1`  `BLR X0`  `B @@2`  `CBZ W0 , @@1` |
+
+`LL-BIND` (`@@n:`) does `>R A; R>` so a pending mnemonic (for example `STR`’s `-4`) does not steal the label id, then patches matching refs with `BEGIN`/`WHILE`/`1+`. That walk has to stay off Forth `I` / `DO`: after tkernel defines `CODE I`, `I` is the loop-index primitive. Unbound `LL-ABS` notes the tag (`DUP IF NIP EXIT THEN DROP DUP LL-NOTE`) so a forward `CBZ W20 , @@1` encodes a real displacement, not `CBZ` to itself.
 
 `,` is an operand separator (a no-op). `#` pushes an immediate *marker*;
 the number itself stays on the Forth data stack as an extra. `!` in the
