@@ -1,0 +1,118 @@
+<HTML>
+<HEAD>
+<META HTTP-EQUIV="Content-Type" CONTENT="text/html; charset=windows-1252">
+<META NAME="Generator" CONTENT="Microsoft Word 97">
+<TITLE>1stprgs</TITLE>
+<META NAME="Template" CONTENT="C:\PROGRAM FILES\MICROSOFT OFFICE\OFFICE\html.dot">
+</HEAD>
+<BODY LINK="#0000ff" VLINK="#800080" BGCOLOR="#f8f4e7">
+
+<P><! DOCTYPE HTML PUBLIC "-//W3C//DTD HTML 3.2//EN"><! 1stPrgS.htm><! Last revised 2001-04-13><! ><! ><! ><A NAME="top"><B><FONT FACE="Arial,Helvetica" SIZE=2 COLOR="#800000">Forth Source for the Traffic Light Tutorial</B><BR>
+<! >[Click </FONT><A HREF="1stPrgT.htm"><FONT FACE="Arial,Helvetica" SIZE=2>here</FONT></A><FONT FACE="Arial,Helvetica" SIZE=2 COLOR="#800000"> to return to the tutorial.] <! ></P>
+<P>Forth words must be created ( using <B>: ... ;</B> ) before they can be used, <! >so you will find the word TRAFFIC-LIGHT that runs the whole program at the very end. <! ><! ></P>
+<P>"<B>\</B>" is used to begin a comment, telling Forth to skip the rest of the line. <! ></P>
+<P>New words are shown in <B>bold</B>. Commands to Forth are shown in <I>italic</I>. <! ></P>
+<P>This program uses some WebForth words <! ><!-- CR .( VARIABLE ! : KEY? IF = ELSE THEN ; @ * MS ABORT" BG-CLR >R ROT AT-XY --><! ><!-- SPACES R> COLS 2/ 1- CONSTANT OVER GRAY BEGIN AGAIN --><! >which are explained </FONT><A HREF="1stPrgG.htm"><FONT FACE="Arial,Helvetica" SIZE=2>here</FONT></A><FONT FACE="Arial,Helvetica" SIZE=2 COLOR="#800000">.<BR>
+<! >A </FONT><A HREF="Glossary.htm"><FONT FACE="Arial,Helvetica" SIZE=2>complete glossary</FONT></A><FONT FACE="Arial,Helvetica" SIZE=2 COLOR="#800000"> of all the words in WebForth is also available. <! ></P>
+</FONT><P><HR></P>
+<P><! ></P>
+<TT><PRE>
+<I> CR .( Loading Traffic Lights ) CR </I>            \ Message as the source loads
+                                               \ CR starts a new line on the screen
+
+ \ Declare variables,     set initial value
+<B> VARIABLE     RED-WAIT </B> <I>  10    RED-WAIT ! </I>    \ 20 tenths = 2 seconds
+<B> VARIABLE  YELLOW-WAIT </B> <I>  10 YELLOW-WAIT ! </I>    \ 10 tenths = 1 second
+<B> VARIABLE   GREEN-WAIT </B> <I>  20  GREEN-WAIT ! 
+</I>
+<B> VARIABLE  %WAIT </B> <I> 100 %WAIT ! </I>                \ Use 100 to simulate at 1 sec/sec
+
+<B> : ESC? </B>         ( -- EscPressed )             \ TRUE if "Esc" key pressed
+                 KEY? IF                       \ Has a key been pressed? 
+                   KEY 27 =                    \ Return whether it is the "Esc" code or not
+                 ELSE FALSE THEN               \ else return FALSE
+ ; 
+<B> : WAIT </B>         ( Tenths -- )                 \ Waits for Tenths of a second
+                 CR CR %WAIT @ * MS            \ MS waits for 1 milli-second
+                 ESC? ABORT" Esc pressed"
+ ; 
+<B> : COLOR-SPACES </B> ( X Y Spaces Color -- )
+                 BG-CLR @ R                   \ Save the background color,
+                 BG-CLR !                      \ then change it to Color.
+                 ROT ROT AT-XY                 \ Move cursor to position X,Y.
+                 SPACES                        \ Draw Spaces in background colour,
+                 R BG-CLR !                   \ then restore it.
+ ;
+
+<I> COLS @ 2/ </I>      \ Calculate half-way across screen
+<B> 1- CONSTANT  X </B> \ Traffic-light starts X spaces across screen
+<B>  5 CONSTANT  Y </B> \ Topmost lamp starts Y spaces down screen
+
+<B> : LAMP </B>         ( Y -- )
+                     X OVER  4 GRAY COLOR-SPACES       \ As in <! ><B><FONT COLOR="#808080">XXXX
+</B></FONT>                 1 + X OVER  4 GRAY COLOR-SPACES       \       <! ><B><FONT COLOR="#808080">XXXX
+</B></FONT>                 1 + X SWAP  4 GRAY COLOR-SPACES       \       <! ><B><FONT COLOR="#808080">XXXX
+</B></FONT> ; 
+<B> : LENS </B>         ( Y Colour -- )
+                 X 1 + ROT ROT  2 SWAP COLOR-SPACES    \ As in <! ><B><FONT COLOR="#ff0000"> OO
+</B></FONT> ; 
+<B> : POST </B>         ( Y -- )
+                     X 1 + OVER  2 GRAY COLOR-SPACES   \ As in <! ><B><FONT COLOR="#808080"> XX
+</B></FONT>                 1 + X 1 + OVER  2 GRAY COLOR-SPACES   \       <! ><B><FONT COLOR="#808080"> XX
+</B></FONT>                 1 + X 1 + SWAP  2 GRAY COLOR-SPACES   \       <! ><B><FONT COLOR="#808080"> XX
+</B></FONT> ; 
+<B> : LAMP-&amp;-POST </B>  ( -- )                                \ As in <! ><B><FONT COLOR="#808080">XXXX
+</B></FONT>                 PAGE           \ Clears screen        \       <! ><B><FONT COLOR="#808080">X</FONT><FONT COLOR="#800000">OO</FONT><FONT COLOR="#808080">X
+</B></FONT>                 Y     LAMP  Y 1 + DARK-RED    LENS    \       <! ><B><FONT COLOR="#808080">XXXX
+</B></FONT>                 Y 2 + LAMP  Y 3 + DARK-YELLOW LENS    \       <! ><B><FONT COLOR="#808080">X</FONT><FONT COLOR="#808000">OO</FONT><FONT COLOR="#808080">X
+</B></FONT>                 Y 4 + LAMP  Y 5 + DARK-GREEN  LENS    \       <! ><B><FONT COLOR="#808080">XXXX
+</B></FONT>                 Y 7 + POST                            \       <! ><B><FONT COLOR="#808080">X</FONT><FONT COLOR="#008000">OO</FONT><FONT COLOR="#808080">X
+</B></FONT>                 0 0 AT-XY                             \       <! ><B><FONT COLOR="#808080">XXXX</B></FONT>                  
+ ;                                                     \       <! ><B><FONT COLOR="#808080"> XX
+</B></FONT>                                                       \       <! ><B><FONT COLOR="#808080"> XX
+</B></FONT>                                                       \       <! ><B><FONT COLOR="#808080"> XX
+</B></FONT>\ Show bright lens, wait and then dim the lens again
+<B> : RED </B>          ( -- )
+                 Y 1 +  RED LENS       \ Draw the lens with bright color
+                 RED-WAIT @ WAIT      
+                 Y 1 +  DARK-RED LENS  \ Draw the lens again with dim color
+                 CR
+ ;
+<B> : RED-&amp;-YELLOW </B> ( -- )
+                 Y 1 +       RED LENS  Y 3 +       YELLOW LENS
+                 YELLOW-WAIT @ WAIT
+                 Y 1 +  DARK-RED LENS  Y 3 +  DARK-YELLOW LENS
+                 CR
+ ; 
+<B> : YELLOW </B>       ( -- )
+                 Y 3 +  YELLOW LENS
+                 YELLOW-WAIT @ WAIT
+                 Y 3 +  DARK-YELLOW LENS
+                 CR
+ ; 
+<B> : GREEN </B>        ( -- )
+                 Y 5 +  GREEN LENS
+                 GREEN-WAIT @ WAIT
+                 Y 5 +  DARK-GREEN LENS
+                 CR
+ ; 
+
+\ Word to show the traffic-light and prompt the user
+<B> : LAMP-POST </B>    ( -- )
+                 LAMP-&amp;-POST
+                 ." To exit, press Esc key" CR
+ ;
+
+ \ Now execute the word
+<I> LAMP-&amp;-POST 
+</I>
+\ ( Traffic-light example - Words for user to enter )
+\ <B> : PHASES </B> ( -- )
+\        RED RED-&amp;-YELLOW GREEN YELLOW
+\  ;
+\ <B> : TRAFFIC-LIGHT </B> ( -- )
+\        LAMP-POST BEGIN PHASES AGAIN
+\  ;
+<! ></PRE>
+<! ><! ></TT><FONT FACE="Arial,Helvetica" SIZE=2 COLOR="#800000">[ </FONT><A HREF="En/1stPrgT.htm"><FONT FACE="Arial,Helvetica" SIZE=2>Tutorial</FONT></A><FONT FACE="Arial,Helvetica" SIZE=2 COLOR="#800000"> | </FONT><A HREF="#top"><FONT FACE="Arial,Helvetica" SIZE=2>top</FONT></A><FONT FACE="Arial,Helvetica" SIZE=2 COLOR="#800000"> ] <! >Copyright &copy; WebForth Team 2001</A></FONT></BODY>
+</HTML>

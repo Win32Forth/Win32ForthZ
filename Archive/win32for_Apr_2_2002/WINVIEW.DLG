@@ -1,0 +1,130 @@
+1 DLGINCLUDE "WINVIEW.H"
+
+IDD_SEARCHINFILES DIALOG 355, 129, 267, 246
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "Find Text in Files"
+FONT 8, "MS Sans Serif"
+BEGIN
+    GROUPBOX        "Searching file", ID_CURRENTFILE, 7, 94, 254, 21
+    EDITTEXT        ID_SEARCHTEXT, 6, 127, 254, 12, ES_AUTOHSCROLL
+    EDITTEXT        ID_MASK, 6, 151, 254, 12, ES_AUTOHSCROLL
+    EDITTEXT        ID_DIRECTORY, 6, 175, 254, 12, ES_AUTOHSCROLL
+    PUSHBUTTON      "Search", IDOK, 217, 209, 43, 14
+    PUSHBUTTON      "Close", IDCANCEL, 217, 226, 43, 14
+    LTEXT           "Directories to search: spec;spec;...", 109, 7, 165, 129, 
+                    8
+    LTEXT           "Files to search: mask;mask;...", 110, 7, 141, 123, 8
+    LTEXT           "Text to search for:", 111, 6, 118, 90, 8
+    LISTBOX         ID_FILELIST, 7, 14, 254, 80, LBS_USETABSTOPS | 
+                    WS_VSCROLL | WS_HSCROLL | WS_TABSTOP
+    LTEXT           "Line#", 101, 6, 3, 20, 8
+    LTEXT           "File", 103, 76, 3, 15, 8
+    RTEXT           "", ID_FILECOUNT, 96, 3, 101, 8
+    LTEXT           "", ID_LINETEXT, 10, 103, 248, 8
+    AUTOCHECKBOX    "Perform a case sensitive search", ID_CASE, 7, 191, 117, 
+                    10
+    AUTOCHECKBOX    "Search all sub directories", ID_SUBDIR, 7, 202, 98, 10
+    AUTOCHECKBOX    "Find all instances in all searched file", ID_ALLOCCUR, 
+                    7, 213, 129, 10
+    PUSHBUTTON      "Save Search Results in SEARCHLIST.TXT", IDB_SAVE, 7, 
+                    226, 192, 14
+END
+
+IDD_SIZE DIALOG 135, 60, 170, 120
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "Select Font and Type Size"
+FONT 8, "MS Sans Serif"
+BEGIN
+    PUSHBUTTON      "Done", IDOK, 123, 7, 40, 14
+    LISTBOX         ID_TEXTSIZE, 7, 6, 74, 53, WS_VSCROLL | WS_TABSTOP
+    LISTBOX         ID_TEXTFONT, 7, 63, 156, 54, WS_VSCROLL | WS_TABSTOP
+END
+
+IDD_OPTIONS DIALOG 63, 18, 254, 235
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "WinView Preferences"
+FONT 8, "MS Sans Serif"
+BEGIN
+    EDITTEXT        IDE_WRAP, 13, 19, 26, 13, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Save margin across sessions", IDB_SAVEMARGIN, 14, 39, 
+                    112, 10
+    EDITTEXT        IDE_TAB, 13, 71, 26, 13, ES_AUTOHSCROLL
+    EDITTEXT        IDE_MIN, 13, 88, 26, 13, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Show page break markers", IDB_PAGELINES, 14, 122, 113, 
+                    10
+    AUTOCHECKBOX    "View Web Pages in WinView", IDB_WEB, 14, 135, 113, 10
+    AUTOCHECKBOX    "Show/Hide", IDB_TOOLBAR, 146, 19, 50, 10
+    AUTOCHECKBOX    "Full/Min", IDB_FULL, 146, 36, 40, 10
+    EDITTEXT        IDE_LPI, 147, 71, 26, 13, ES_AUTOHSCROLL
+    EDITTEXT        IDE_COLS, 147, 89, 26, 13, ES_AUTOHSCROLL
+    AUTOCHECKBOX    "Print page borders", IDB_BORDER, 147, 108, 73, 10
+    AUTOCHECKBOX    "Show Forth Console", IDB_CONSOLE, 14, 168, 78, 9
+    EDITTEXT        IDE_CONLINES, 114, 166, 26, 12, ES_AUTOHSCROLL
+    EDITTEXT        IDE_PATH, 6, 214, 240, 12, ES_AUTOHSCROLL
+    EDITTEXT        IDE_EXT, 220, 196, 26, 12, ES_AUTOHSCROLL
+    PUSHBUTTON      "OK", IDOK, 206, 6, 40, 14
+    PUSHBUTTON      "Cancel", IDCANCEL, 206, 23, 40, 14
+    CONTROL         "", 315, "Static", SS_BLACKFRAME, 10, 190, 232, 1
+    LTEXT           "Number of console lines to preserve across sessions", 
+                    332, 143, 163, 89, 18
+    LTEXT           "Columns on a page", 326, 177, 91, 65, 8
+    RTEXT           "Default file extention:", 307, 143, 198, 73, 8
+    RTEXT           "Wrap at column               0 = disable word wrap", 
+                    311, 40, 21, 81, 17
+    LTEXT           "Directory search paths (path;path;...):", 314, 9, 198, 
+                    127, 8
+    LTEXT           "Tab width", 318, 44, 74, 62, 8
+    RTEXT           "Auto save minutes         0 = disable auto save", 319, 
+                    41, 89, 81, 17
+    LTEXT           "Lines per Inch", 322, 177, 73, 50, 8
+    GROUPBOX        "Win32Forth", 329, 6, 156, 240, 29
+    GROUPBOX        "Printing", 335, 138, 59, 108, 66
+    GROUPBOX        "ToolBar", 336, 138, 6, 62, 48
+    GROUPBOX        "Right Margin", 337, 6, 6, 127, 48
+    GROUPBOX        "General", 333, 6, 59, 127, 92
+    AUTOCHECKBOX    "Colorize words (WINVIEW.COL)", IDB_COLORIZE, 14, 109, 
+                    117, 10
+    AUTOCHECKBOX    "Recent files in File menu", IDB_RECENTFILES, 147, 137, 
+                    97, 10
+END
+
+IDD_FILES DIALOG 353, 148, 104, 159
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+STYLE WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU | WS_THICKFRAME
+CAPTION "Current Files List"
+FONT 8, "MS Sans Serif"
+BEGIN
+    LISTBOX         IDL_FILES, 5, 15, 93, 142, LBS_USETABSTOPS | WS_VSCROLL | 
+                    WS_TABSTOP
+    LTEXT           "Line", 402, 8, 5, 20, 8
+    LTEXT           "Filename", 403, 40, 5, 34, 8
+END
+
+IDD_DEBUG DIALOG 416, -11, 120, 225
+LANGUAGE LANG_ENGLISH, SUBLANG_ENGLISH_US
+STYLE DS_MODALFRAME | WS_POPUP | WS_VISIBLE | WS_CAPTION | WS_SYSMENU
+CAPTION "Debug"
+FONT 8, "MS Sans Serif"
+BEGIN
+    PUSHBUTTON      "Step", IDB_STEP, 4, 5, 34, 14
+    PUSHBUTTON      "Into", IDB_NEST, 43, 5, 34, 14
+    PUSHBUTTON      "Out of", IDB_UNEST, 81, 5, 34, 14
+    PUSHBUTTON      "Steps", IDB_CONT, 4, 23, 34, 14
+    PUSHBUTTON      "Break After Branch", IDB_JUMP, 43, 23, 72, 14
+    PUSHBUTTON      "Run", IDB_DONE, 4, 41, 34, 14
+    PUSHBUTTON      "to BP", IDB_PROC, 43, 41, 34, 14
+    PUSHBUTTON      "to Here", IDB_HERE, 81, 41, 34, 14
+    LISTBOX         IDL_STACK, 4, 120, 57, 54, NOT LBS_NOTIFY
+    LTEXT           "Data Stack", 602, 70, 119, 42, 8
+    AUTORADIOBUTTON "Decimal", IDR_DECIMAL, 70, 130, 39, 10
+    AUTORADIOBUTTON "Hex", IDR_HEX, 70, 141, 39, 10
+    LISTBOX         IDL_RETURN, 4, 180, 112, 45, NOT LBS_NOTIFY
+    LTEXT           "Return Stack", 608, 4, 170, 48, 8
+    LISTBOX         IDL_WORDS, 4, 66, 112, 53, NOT LBS_NOTIFY
+    LTEXT           "", IDT_NAME, 4, 56, 112, 9
+    PUSHBUTTON      "Data Inquire", IDB_INQUIRE, 67, 154, 48, 14
+    CTEXT           "", IDT_RESULT, 56, 171, 60, 8
+END

@@ -1,0 +1,2 @@
+dir an*.*
+PAUSE

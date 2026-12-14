@@ -1,0 +1,9 @@
+: insert-character ( char -- )
+                browse?
+                IF      drop
+                        EXIT
+                THEN
+                delete-highlight
+                _insert-character
+                ?wrap-word
+                refresh-line ;

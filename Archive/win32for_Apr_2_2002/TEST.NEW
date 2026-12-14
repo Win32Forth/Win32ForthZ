@@ -1,0 +1,16 @@
+variable OVERSTRIKE  ( insert )        \ new variable - toggle with insert key
+: INSERT-CHARACTER   ( char -- )       \ modified word replaces the original
+   browse?
+   IF      drop
+           EXIT
+   THEN
+   delete-highlight
+
+( Test for ins/over mode and do it. jap )
+   overstrike @
+   if overstrike-character      \ was _overstrike-character or what!!
+   else _insert-character
+   then
+
+   ?wrap-word
+   refresh-line ;
