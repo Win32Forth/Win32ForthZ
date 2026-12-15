@@ -14,7 +14,7 @@ SDK := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun -sdk macosx --show-sdk-path)
 ASFLAGS := -arch arm64 -I$(KDIR)
 CFLAGS  := -arch arm64 -isysroot $(SDK) -I$(KDIR) -Wall -Wextra -O2
 
-.PHONY: all clean test test-asm test-host test-meta test-img
+.PHONY: all clean test test-asm test-host test-meta test-img test-inc test-does
 
 all: $(BUILD)/w32z
 
@@ -58,6 +58,12 @@ test-meta: $(BUILD)/w32z
 
 test-img: test-meta $(BUILD)/w32z_img
 	printf '2 3 + .\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel.img
+
+test-inc: test-img
+	printf 'INCLUDE Win32ForthZ/Kernel/inc-probe.fth\n.\nINCLUDE Win32ForthZ/Kernel/tinc-ok.fth\nINC-OK .\nINCLUDE Win32ForthZ/Kernel/tinc-nest.fth\nINC-OK .\n.\nINCLUDE no-such.fth\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel.img
+
+test-does: test-img
+	printf 'INCLUDE Win32ForthZ/Kernel/tdoes-test.fth\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel.img
 
 clean:
 	rm -rf $(BUILD)

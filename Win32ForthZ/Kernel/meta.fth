@@ -323,6 +323,7 @@ FORTH VARIABLE T-IN META
 
 T: [   IN-META   STATE-T OFF   T;
 T: ;   [TARGET] UNNEST   [TRANSITION] [   T;
+T: DOES>  [TARGET] (DOES)  T;
 
 : '            'T >BODY @   ;
 : ,           ,-T ;

@@ -147,18 +147,37 @@ CODE: `UNNEST` `EXIT` `LIT` `EXECUTE` `NOOP` `BRANCH` `?BRANCH` `(DO)` `(LOOP)`
 
 Colon: `WORD` `FIND` `NUMBER?` `INTERPRET` `QUIT` `COLD`, plus `TYPE` `EMIT`
 `ACCEPT` `.` `U.`, `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT` `[` `]`
-`LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS`. `' (S") RESOLVES <(S")>` and
-`' (.") RESOLVES <(.")>`. `(.")` is `R> COUNT 2DUP + 1+ ALIGNED >R TYPE`.
-Target `;` inlines `0 STATE !` because TRANSITION `[` would exit the meta
-compiler. `:` SMUDGEs LAST (Win32Forth unlink via `LAST-LINK`); `;` REVEALs.
-`LITERAL` is IMMEDIATE `(LIT) COMPILE, ,`. `WORDS` prints `CONTEXT @`.
+`LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS` `CATCH` `THROW` `ABORT` `DEFER`
+`IS` `VALUE` `TO` `'` `[']` `CHAR` `[CHAR]` `RECURSE`, IMMEDIATE
+`IF` `THEN` `ELSE` `BEGIN` `UNTIL` `AGAIN` `WHILE` `REPEAT` `DO` `LOOP`,
+and `INCLUDED` `INCLUDE` `FLOAD` `REFILL` plus IMMEDIATE `\` `(`,
+`DOES>` `VOCABULARY` `WORDLIST` `ALSO` `PREVIOUS` `ONLY` `DEFINITIONS`,
+`POSTPONE` `SLITERAL` `PARSE` compiling `."` / `S"`, `ALLOCATE`.
+`' (S") RESOLVES <(S")>` and `' (.") RESOLVES <(.")>`. `(.")` is
+`R> COUNT 2DUP + 1+ ALIGNED >R TYPE`. Target `;` inlines `0 STATE !`
+because TRANSITION `[` would exit the meta compiler. `:` SMUDGEs LAST
+(Win32Forth unlink via `LAST-LINK`); `;` REVEALs. `LITERAL` is IMMEDIATE
+`(LIT) COMPILE, ,`. `WORDS` prints `CONTEXT @`. `DEFER` uses `DODEFER`
+(body xt, same path as EXECUTE). `VALUE` uses `DOCON`; `TO`/`IS` store
+`>BODY`. QUIT CATCHes INTERPRET.
+
+W^X: `DOES>` cannot plant a native `CALL DODOES` in APP. `DOES>` compiles
+`(DOES)`, which stores the does-body IP in VIEW (nfa+1) and patches LAST’s
+CFA to `DODOES`. `DODOES` pushes PFA and CFA then branches to `(DODOES-GO)`
+(xt at origin 0xC0). `(DODOES-GO)` uses `NFA-FROM-CFA` and `IP!`. `T: DOES>`
+plants `(DOES)` so meta-compiled `VOCABULARY` works. Kernel `FORTH` stays
+`DOVOC`; runtime `VOCABULARY` uses `DOES> 2 CELLS + CONTEXT !` with threads
+in the PFA (`#WORDLIST` / `LINK,`). Meta `POSTPONE` is MAKE-CODE, so target
+`."` / `S"` inline `(SLIT,)` rather than `POSTPONE SLITERAL`.
 
 `?BRANCH` / `BRANCH` offsets match Meta.f `?>MARK` (offset relative to the
 offset cell). `(DO)` consumes the leave cell after its CFA; `(LOOP)` takes
 a backward offset to the body.
 
-Current image: APP ~11896 bytes, heads ~3832 bytes. `make test-img` loads
-the dual RW+RX map and prints `5` for `2 3 + .`.
+Current image: APP ~15580 bytes, heads ~5760 bytes. `make test-img` loads
+the dual RW+RX map and prints `5` for `2 3 + .`. `make test-inc` FLOADs
+`inc-probe.fth` / `tinc-ok.fth` / nested `tinc-nest.fth`. `make test-does`
+FLOADs `tdoes-test.fth` (`DOES>` / `VOCABULARY` / `POSTPONE`).
 
 `@` / `!` / `C@` / `C!` use `ADD Xn, X25, Wt, UXTW` then a `[Xn]` load/store
 (`STR` / `LDRB` have no UXTW form in `asmarm.fth` yet).
@@ -173,6 +192,7 @@ plant I/O and stacks):
 |---|---|
 | 0x00 … 0x1C | ORIG, MAGIC#, APPSIZE, AACTUAL, SYSSIZE, SACTUAL, SSEPARATION, ENTRY |
 | 0x80 / 0x88 / 0x90 / 0x98 | HOST_EMIT / HOST_KEY / HOST_KEYQ / HOST_RETC |
+| 0xA0 / 0xB0 / 0xB8 | HOST_INCLUDED / HOST_REFILL / HOST_CLOSE |
 | 0x100 / 0x104 | DP / SDP |
 | 0x108 / 0x10C / 0x110 | >IN / STATE / BASE |
 | 0x11C / 0x120 | CURRENT / CONTEXT (16 cells) |
@@ -202,9 +222,12 @@ The file is APP bytes then heads. The loader maps 1 MB RW (x25), copies APP
 at origin 0 and heads at origin+`SSEPARATION`, then `mach_vm_remap`s the
 same pages RX (x27). NEXT loads the CFA cell from x25 and `BR`s through x27.
 It plants C `img_emit` / `img_key` / `img_keyq` / `w32z_img_retc` at the
-HOST_* cells, and `SP0=MAP_SIZE-0x2000`, `RP0=MAP_SIZE-0x1000`. `img_key`
-treats EOF as `exit(0)` so a piped `BYE` or end-of-input does not loop
-`ok` forever.
+HOST_* cells, plus `img_open_inc` / `img_refill` / `img_close_inc` at
+`HOST_INCLUDED` / `HOST_REFILL` / `HOST_CLOSE`, and `SP0=MAP_SIZE-0x2000`,
+`RP0=MAP_SIZE-0x1000`. `img_key` treats EOF as `exit(0)` so a piped `BYE`
+or end-of-input does not loop `ok` forever. C file I/O nests up to 8
+`FILE*`s and restores TIB/`SOURCE`/`>IN`; Forth `INCLUDED` interprets
+each refilled line.
 
 Interactive:
 
@@ -219,4 +242,5 @@ macOS may show a security dialog on the first codesigned `w32z_img` run.
 
 ## Next
 
-WinEd/WinView. Win32ForthWin starts after the Mac kernel meta-compiles.
+A Mac editor host. `wined.F` is Win32 class/OOP and is not FLOADed.
+Win32ForthWin starts after the Mac kernel meta-compiles.

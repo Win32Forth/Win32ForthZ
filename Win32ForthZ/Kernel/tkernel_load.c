@@ -28,8 +28,17 @@
 #define HOST_KEY        0x88
 #define HOST_KEYQ       0x90
 #define HOST_RETC       0x98
+#define HOST_INCLUDED   0xA0
+#define HOST_REFILL     0xB0
+#define HOST_CLOSE      0xB8
+#define V_TIN           0x108
+#define V_SOURCEA       0x160
+#define V_SOURCEL       0x164
 #define V_SP0           0x184
 #define V_RP0           0x188
+#define TIB             0x320
+#define TIB_SIZE        1024
+#define MAX_INC         8
 #define MAP_SIZE        (1024u * 1024u)
 
 extern int w32z_img_enter(void *rw, void *rx, uint32_t entry_cfa);
@@ -86,6 +95,82 @@ static int img_key(void) {
 
 static int img_keyq(void) {
     return 0;
+}
+
+static FILE *inc_fp;
+static FILE *inc_stack[MAX_INC];
+static uint8_t tib_stack[MAX_INC][TIB_SIZE];
+static uint32_t tin_stack[MAX_INC];
+static uint32_t sa_stack[MAX_INC];
+static uint32_t sl_stack[MAX_INC];
+static int inc_depth;
+
+static int img_open_inc(const char *path) {
+    FILE *fp;
+    uint8_t *img;
+
+    if (!g_rw || !path || !path[0]) return 0;
+    fp = fopen(path, "r");
+    if (!fp) return 0;
+    if (inc_depth >= MAX_INC) {
+        fclose(fp);
+        return 0;
+    }
+    img = g_rw;
+    memcpy(tib_stack[inc_depth], img + TIB, TIB_SIZE);
+    tin_stack[inc_depth] = *(uint32_t *)(img + V_TIN);
+    sa_stack[inc_depth] = *(uint32_t *)(img + V_SOURCEA);
+    sl_stack[inc_depth] = *(uint32_t *)(img + V_SOURCEL);
+    inc_stack[inc_depth] = inc_fp;
+    inc_depth++;
+    inc_fp = fp;
+    return -1;
+}
+
+static int img_refill(void) {
+    uint8_t *img;
+    uint8_t *tib;
+    size_t n;
+
+    if (!g_rw || !inc_fp) return 0;
+    img = g_rw;
+    tib = img + TIB;
+    if (!fgets((char *)tib, TIB_SIZE, inc_fp)) {
+        tib[0] = 0;
+        *(uint32_t *)(img + V_SOURCEL) = 0;
+        *(uint32_t *)(img + V_SOURCEA) = TIB;
+        *(uint32_t *)(img + V_TIN) = 0;
+        return 0;
+    }
+    n = strlen((char *)tib);
+    while (n && (tib[n - 1] == '\n' || tib[n - 1] == '\r')) {
+        tib[--n] = 0;
+    }
+    *(uint32_t *)(img + V_SOURCEL) = (uint32_t)n;
+    *(uint32_t *)(img + V_SOURCEA) = TIB;
+    *(uint32_t *)(img + V_TIN) = 0;
+    return -1;
+}
+
+static void img_close_inc(void) {
+    uint8_t *img;
+
+    if (inc_depth <= 0) {
+        if (inc_fp) {
+            fclose(inc_fp);
+            inc_fp = NULL;
+        }
+        return;
+    }
+    if (inc_fp) fclose(inc_fp);
+    inc_depth--;
+    inc_fp = inc_stack[inc_depth];
+    if (!g_rw) return;
+    img = g_rw;
+    memcpy(img + TIB, tib_stack[inc_depth], TIB_SIZE);
+    *(uint32_t *)(img + V_TIN) = tin_stack[inc_depth];
+    *(uint32_t *)(img + V_SOURCEA) = sa_stack[inc_depth];
+    *(uint32_t *)(img + V_SOURCEL) = sl_stack[inc_depth];
 }
 
 static void *map_rw(size_t n) {
@@ -218,6 +303,9 @@ int main(int argc, char **argv) {
     *(void **)(rw + HOST_KEY)  = (void *)(uintptr_t)img_key;
     *(void **)(rw + HOST_KEYQ) = (void *)(uintptr_t)img_keyq;
     *(void **)(rw + HOST_RETC) = (void *)(uintptr_t)w32z_img_retc;
+    *(void **)(rw + HOST_INCLUDED) = (void *)(uintptr_t)img_open_inc;
+    *(void **)(rw + HOST_REFILL)   = (void *)(uintptr_t)img_refill;
+    *(void **)(rw + HOST_CLOSE)    = (void *)(uintptr_t)img_close_inc;
     *(uint32_t *)(rw + V_SP0)  = (uint32_t)(MAP_SIZE - 0x2000);
     *(uint32_t *)(rw + V_RP0)  = (uint32_t)(MAP_SIZE - 0x1000);
 

@@ -2,7 +2,7 @@
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002).
 
-**Current:** 0.1.0 (build 1) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel that defines words (`make test-img` prints `5`). See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
+**Current:** 0.1.0 (build 1) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel with `:` `;` `CATCH` `DOES>` wordlists `POSTPONE` (`make test-img` prints `5`). See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
 
 Cells are 32-bit. Forth addresses are offsets from the image origin, matching classic Win32Forth EDI-relative addressing. The host process is 64-bit ARM64; Apple Silicon has no 32-bit processes.
 
@@ -26,6 +26,8 @@ make test-asm
 make test-host
 make test-meta
 make test-img
+make test-inc
+make test-does
 ```
 
 CLI: `build/w32z` reads Forth from stdin, one line at a time. `STATE` persists across lines. After each line it prints `ok` and, if the stack is non-empty, `<depth>`.
@@ -68,8 +70,8 @@ make build/w32z_img
 ./build/w32z_img ./build/tkernel.img
 ```
 
-COLD prints `Win32ForthZ tkernel`. `2 3 + .` prints `5`. `HERE .` prints HERE. `ANSWER .` prints `42`. The loaded image defines words with `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT`, plus `LITERAL` `SMUDGE` `REVEAL` `WORDS`. `BYE` exits 0.
+COLD prints `Win32ForthZ tkernel`. `2 3 + .` prints `5`. `HERE .` prints HERE. `ANSWER .` prints `42`. The loaded image defines words (`:` `;` `VALUE` `DEFER` `CATCH` `DOES>` `VOCABULARY` `POSTPONE`), compiles `IF`/`THEN`/`DO`/`LOOP`, and `INCLUDE`/`FLOAD`s source (`make test-inc`, `make test-does`). `BYE` exits 0. Generic OOP is in `Resources/Library/Class.fth` (does not FLOAD yet). See [`Win32ForthZ/Resources/Docs/CLASS.md`](Win32ForthZ/Resources/Docs/CLASS.md).
 
 ## Next
 
-Next: WinEd/WinView. Do not start **Win32ForthWin** until the Mac kernel meta-compiles.
+Next: a Mac editor host (WinEd.F is Win32 and is not FLOADed). Do not start **Win32ForthWin** until the Mac kernel meta-compiles.

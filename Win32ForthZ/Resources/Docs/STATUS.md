@@ -1,6 +1,6 @@
 # Win32ForthZ development status
 
-**Current:** **0.1.0** (build **1**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel with `:` `;` `HEADER` `LITERAL` `WORDS` `SMUDGE` `REVEAL`  
+**Current:** **0.1.0** (build **1**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel with `:` `;` `CATCH` `DEFER` `VALUE`, target `IF`/`DO`, `INCLUDED`, `DOES>`, wordlists, `POSTPONE`  
 **Last updated:** 2026-12-14
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002). Cells are 32-bit inside a 64-bit ARM64 host. The Windows port is a separate project, **Win32ForthWin**, and does not start until this Mac kernel and its meta-compiler exist.
@@ -57,11 +57,14 @@ Host kernel now has `DOES>`, compiling `."` / `S"`, `POSTPONE` / `SLITERAL`, `IN
 
 - `Kernel/meta.fth` — slim Meta.f: vocs META/TARGET/TRANSITION/FORWARD, IMAGE/HIMAGE, HEADER, CODE, `:`, DUAL-SAVE. Target NEXT uses `X25`. META `:` is last so host `:` stays visible for `.UNRESOLVED`.
 - `Kernel/tkernel.fth` — ARM64 target kernel: runtime, CODE primitives, colon `WORD` `FIND` `NUMBER?` `INTERPRET` `QUIT` `COLD`, defining words `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT` `[` `]` `LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS`, `EMIT`/`TYPE`/`ACCEPT`/`.`. `' (S") RESOLVES <(S")>` and `' (.") RESOLVES <(.")>`. `(.")` is `R> COUNT … TYPE` (it must not use `(S")`, which walks X19). Original `Fkernel.f` is x86 and is not loaded.
-- `make test-meta` writes `build/tkernel.img` (~11896 APP + ~3832 heads). `.UNRESOLVED` prints `No words Unresolved`.
+- `make test-meta` writes `build/tkernel.img` (~15580 APP + ~5760 heads). `.UNRESOLVED` prints `No words Unresolved`.
 - Dual-map loader `build/w32z_img` (`tkernel_load.c` + `tkernel_enter.s`): RW dictionary (x25) plus RX alias (x27) via `mach_vm_remap`, codesigned with `tools/w32z_img.entitlements`. Heads are copied to origin+`SSEPARATION`. `make test-img` runs `printf '2 3 + .\nBYE\n' | build/w32z_img build/tkernel.img` and prints `5`, then exits 0 on `BYE` / EOF.
 - Interactive: `./build/w32z_img ./build/tkernel.img`. COLD prints `Win32ForthZ tkernel`. `3 .` prints `3`; `HERE .` prints HERE; `here .` is uppercased; `ANSWER .` prints `42` (`42 CONSTANT ANSWER` at the end of tkernel).
 - Target `#HASH` uses unsigned `U/` so it matches host `udiv` (needed for names whose hash has the high bit set, including `ANSWER`). `?UPPERCASE` stores through the character address. FIND miss is `str 0`; INTERPRET keeps the counted string for `NUMBER?` and for `name ?`.
 - Target `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT` `[` `]` `LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS` in the loaded image. Colon CFAs plant `DOCOL`; `;` inlines `0 STATE !` (TRANSITION `[` would exit the meta compiler). `:` SMUDGEs LAST (unlink via `LAST-LINK`); `;` REVEALs. `LITERAL` is IMMEDIATE `(LIT) COMPILE, ,`. `WORDS` walks `CONTEXT @` threads with wrap at 64. `make test-img` prints `5`. Checked: `: H [ 4 5 + ] LITERAL ; H .` → 9, `SMUDGE` hides LAST from FIND/WORDS, `REVEAL` restores, `: BAR 5 ; : BAR BAR 1+ ; BAR .` → 6, `: ZZZ ZZZ ;` → `ZZZ ?`.
+- Target `CATCH` `THROW` `ABORT` (`SP@` `SP!` `RP@` `RP!` `HANDLER`). QUIT CATCHes INTERPRET. `DEFER`/`IS` via `DODEFER`; `VALUE`/`TO` share DOCON + `>BODY !`. `'` `[']` `CHAR` `[CHAR]` `RECURSE` `DEPTH`. Target IMMEDIATE `IF` `THEN` `ELSE` `BEGIN` `UNTIL` `AGAIN` `WHILE` `REPEAT` `DO` `LOOP` so loaded colon defs can branch. Checked: `' T CATCH` of `7 THROW` → 7; `9 TO N`; `' P IS D`; `: FACT … RECURSE ; 5 FACT .` → 120; `: SUM 0 5 0 DO I + LOOP ;` → 10.
+- Target `INCLUDED` `INCLUDE` `FLOAD` `REFILL`. C in `tkernel_load.c` opens/refills/closes a nested `FILE*` stack and saves TIB/`SOURCE`/`>IN`; Forth runs `BEGIN REFILL WHILE INTERPRET REPEAT` (tkernel `INTERPRET` is a colon word). Path copy for `(OPEN-INC)` is on the CPU stack (`PATHBUF_N` 272), same as host `(INCLUDED)`. `\` and `(` are IMMEDIATE so included source can comment. `INCLUDED` CATCHes the loop so `THROW` still closes the file. Host cells: `HOST_INCLUDED` 0xA0, `HOST_REFILL` 0xB0, `HOST_CLOSE` 0xB8. `make test-inc` loads `inc-probe.fth` (prints 99), `tinc-ok.fth` (`INC-OK` → 7), nested `tinc-nest.fth` (leaves 8), and `no-such.fth ?`.
+- Target `DOES>` (VIEW at nfa+1, `DODOES` trampoline to colon `(DODOES-GO)` via origin 0xC0, `NFA-FROM-CFA` walks CONTEXT/CURRENT/`FORTH-WORDLIST`). Runtime `VOCABULARY` plants `#THREADS`, voc-link (`LINK,`), and threads in the PFA then `DOES> 2 CELLS + CONTEXT !` (same layout as kernel `DOVOC` FORTH). `WORDLIST` `#WORDLIST` `GET-ORDER` `SET-ORDER` `ALSO` `PREVIOUS` `ONLY` `DEFINITIONS` `GET-CURRENT` `SET-CURRENT`. `PARSE` `PLACE` `+PLACE` `(SLIT)` `SLITERAL` `POSTPONE` compiling `."` / `S"` (`(SLIT,)` because meta `POSTPONE` is MAKE-CODE). Runtime `IMMEDIATE` `C,` `SOURCE` `CHAR+` `SEARCH-WORDLIST`. Bump `ALLOCATE`/`FREE` from `HEAP-PTR` (0x40000). Image ~15580 APP + ~5760 heads. `make test-does` FLOADs `tdoes-test.fth` (`DOES>` CONST, `VOCABULARY FOO`, `POSTPONE +`, `VALUE`/`TO`, `S"`) → `tdoes-test fails 0`.
 - FIND walks each hash-thread LFA. MATCH length-mismatch drops nfa, len, and addr (`R> DROP 2DROP`). FIND’s voc-miss `IF` already consumes the 0 (same as original `(FIND)`); an extra `DROP` ate CONTEXT on empty threads (`2`, `3`).
 - `?CONDITION` consumes its flag (`TRUE - IF … THEN`); host `ABORT` does not.
 - `SAVE2` / `(INCLUDED)` copy the path onto the CPU stack. Image `SCRATCH` (0x800) is the outer interpreter’s RETC cell.
@@ -69,8 +72,8 @@ Host kernel now has `DOES>`, compiling `."` / `S"`, `POSTPONE` / `SLITERAL`, `IN
 
 ### Not yet
 
-- Win32Forth editor (WinEd/WinView).
-- `CATCH`. AutoLoad at startup. Strip remaining `w32z_img` loader debug prints.
+- Win32Forth editor (WinEd/WinView). Generic OOP is in `Library/Class.fth` + `primhash.fth`. tkernel now has `DOES>`, `VOCABULARY`, `POSTPONE`, `ALLOCATE`; Class.fth still needs `((findm))`, primhash load, ivar CODE, unnestm, locals, FIND=msgFind. `GENERIC.F` / `wined.F` are Win32 HWND wrappers. A Mac `Generic-Window` can use a 32-bit NSView table id and keep Forth class/lifecycle methods; `Call`/GDI/controls/dialogs stay on Win32ForthWin. Doc: `Resources/Docs/CLASS.md`.
+- AutoLoad at startup. Strip remaining `w32z_img` loader debug prints.
 - Win32ForthWin (Windows ARM64 32-bit Forth), then x86 via the EditForthWin ARM→x86 translator. Do not start Win32ForthWin until the Mac kernel meta-compiles.
 
 ### Build
@@ -85,8 +88,10 @@ make test-asm
 make test-host
 make test-meta
 make test-img
+make test-inc
+make test-does
 xcodebuild -project Win32ForthZ.xcodeproj -scheme Win32ForthZ -configuration Debug -derivedDataPath DerivedData build
 open DerivedData/Build/Products/Debug/Win32ForthZ.app
 ```
 
-ANS Forth only as far as original Win32Forth already was. Next: WinEd/WinView.
+ANS Forth only as far as original Win32Forth already was. Next: a Mac editor host.
