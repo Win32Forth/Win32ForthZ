@@ -14,15 +14,28 @@
 
 #include "kernel_api.h"
 
+#include <copyfile.h>
+#include <dirent.h>
 #include <errno.h>
+#include <ftw.h>
+#include <limits.h>
 #include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <sys/stat.h>
 #include <sys/ucontext.h>
+#include <sys/wait.h>
 #include <unistd.h>
+
+#include <spawn.h>
+extern char **environ;
+
+#if defined(__APPLE__)
+#include <mach-o/dyld.h>
+#endif
 
 #if defined(__APPLE__)
 #include <libkern/OSCacheControl.h>
@@ -39,6 +52,7 @@
 #define HOST_SAVE2      0xA8
 #define HOST_REFILL     0xB0
 #define HOST_CLOSE      0xB8
+#define HOST_APPSAVE    0xE0
 #define V_WARM          0xC8
 #define V_EVAL          0xD0
 #define V_BYE           0xD8
@@ -272,6 +286,7 @@ static void plant_hosts(uint8_t *rw) {
     *(void **)(rw + HOST_REFILL)   = (void *)(uintptr_t)img_refill;
     *(void **)(rw + HOST_CLOSE)    = (void *)(uintptr_t)img_close_inc;
     *(void **)(rw + HOST_SAVE2)    = (void *)(uintptr_t)w32z_host_save2;
+    *(void **)(rw + HOST_APPSAVE)  = (void *)(uintptr_t)w32z_host_appsave;
     *(uint32_t *)(rw + V_SP0)  = (uint32_t)(MAP_SIZE - 0x2000);
     *(uint32_t *)(rw + V_RP0)  = (uint32_t)(MAP_SIZE - 0x1000);
 }
@@ -484,6 +499,596 @@ int w32z_vm_interpret_tib(void) {
 
 int w32z_host_refill(void) { return img_refill(); }
 int w32z_host_included(const char *path) { return img_open_inc(path); }
+
+/* APPSAVE copies the running .app, replaces its dictionary image, and
+ * signs the result. Gatekeeper still blocks a downloaded copy on another
+ * Mac until that copy is Developer ID signed and notarized. */
+static const char appsave_ents[] =
+    "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+    "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+    "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+    "<plist version=\"1.0\"><dict>\n"
+    "<key>com.apple.security.app-sandbox</key><false/>\n"
+    "<key>com.apple.security.cs.allow-jit</key><true/>\n"
+    "<key>com.apple.security.cs.allow-unsigned-executable-memory</key><true/>\n"
+    "</dict></plist>\n";
+
+static void appsave_msg(const char *msg) {
+    const char *p;
+
+    fprintf(stderr, "APPSAVE: %s\n", msg);
+    for (p = "APPSAVE: "; *p; p++) img_emit((unsigned char)*p);
+    for (p = msg; *p; p++) img_emit((unsigned char)*p);
+    img_emit('\n');
+}
+
+static int ends_with_app(const char *s) {
+    size_t n = strlen(s);
+    if (n < 4) return 0;
+    s += n - 4;
+    return s[0] == '.' &&
+           (s[1] == 'a' || s[1] == 'A') &&
+           (s[2] == 'p' || s[2] == 'P') &&
+           (s[3] == 'p' || s[3] == 'P');
+}
+
+static int path_join(char *dst, size_t n, const char *a, const char *b) {
+    int k = snprintf(dst, n, "%s/%s", a, b);
+    if (k < 0 || (size_t)k >= n) return -1;
+    return 0;
+}
+
+static int path_prefix(const char *prefix, const char *path) {
+    size_t n = strlen(prefix);
+    if (strncmp(prefix, path, n) != 0) return 0;
+    return path[n] == '\0' || path[n] == '/';
+}
+
+static int rm_cb(const char *p, const struct stat *st, int flag, struct FTW *ftw) {
+    (void)st;
+    (void)flag;
+    (void)ftw;
+    return remove(p);
+}
+
+static int rm_rf(const char *path) {
+    size_t n = strlen(path);
+    int building = n > 14 && strcmp(path + n - 14, ".app.building") == 0;
+    if (!ends_with_app(path) && !building) return -1;
+    if (n < 6) return -1;
+    return nftw(path, rm_cb, 32, FTW_DEPTH | FTW_PHYS);
+}
+
+static int mkdir_p(const char *path) {
+    char buf[PATH_MAX];
+    size_t n = strlen(path);
+    char *p;
+
+    if (n == 0 || n >= sizeof buf) return -1;
+    memcpy(buf, path, n + 1);
+    for (p = buf + 1; *p; p++) {
+        if (*p != '/') continue;
+        *p = '\0';
+        if (mkdir(buf, 0755) != 0 && errno != EEXIST) return -1;
+        *p = '/';
+    }
+    if (mkdir(buf, 0755) != 0 && errno != EEXIST) return -1;
+    return 0;
+}
+
+static int resolve_dest(const char *in, char *out, size_t n) {
+    char abs[PATH_MAX];
+    char parent[PATH_MAX];
+    char *slash;
+    const char *base;
+
+    if (!in || !in[0]) return -1;
+    if (in[0] == '/') {
+        if (snprintf(abs, sizeof abs, "%s", in) >= (int)sizeof abs) return -1;
+    } else {
+        char cwd[PATH_MAX];
+        if (!getcwd(cwd, sizeof cwd)) return -1;
+        if (path_join(abs, sizeof abs, cwd, in)) return -1;
+    }
+    if (!ends_with_app(abs)) {
+        char with[PATH_MAX];
+        if (strlen(abs) + 5 >= sizeof with) return -1;
+        snprintf(with, sizeof with, "%s.app", abs);
+        memcpy(abs, with, strlen(with) + 1);
+    }
+    slash = strrchr(abs, '/');
+    if (!slash || slash == abs) return -1;
+    *slash = '\0';
+    if (mkdir_p(abs) != 0) return -1;
+    if (!realpath(abs, parent)) return -1;
+    base = slash + 1;
+    if (path_join(out, n, parent, base)) return -1;
+    if (!ends_with_app(out)) return -1;
+    return 0;
+}
+
+static int copy_dir(const char *src, const char *dst) {
+    DIR *d;
+    struct dirent *de;
+    int rc = 0;
+
+    if (mkdir(dst, 0755) != 0 && errno != EEXIST) return -1;
+    d = opendir(src);
+    if (!d) return -1;
+    while ((de = readdir(d))) {
+        char from[PATH_MAX], to[PATH_MAX];
+        struct stat st;
+
+        if (de->d_name[0] == '.' &&
+            (de->d_name[1] == '\0' ||
+             (de->d_name[1] == '.' && de->d_name[2] == '\0')))
+            continue;
+        if (strcmp(de->d_name, "_CodeSignature") == 0) continue;
+        if (strcmp(de->d_name, ".DS_Store") == 0) continue;
+        if (path_join(from, sizeof from, src, de->d_name)) { rc = -1; break; }
+        if (path_join(to, sizeof to, dst, de->d_name)) { rc = -1; break; }
+        if (lstat(from, &st) != 0) { rc = -1; break; }
+        if (S_ISDIR(st.st_mode)) {
+            if (copy_dir(from, to) != 0) { rc = -1; break; }
+        } else if (S_ISREG(st.st_mode) || S_ISLNK(st.st_mode)) {
+            if (copyfile(from, to, NULL,
+                         COPYFILE_DATA | COPYFILE_STAT | COPYFILE_NOFOLLOW_SRC) != 0) {
+                rc = -1;
+                break;
+            }
+        }
+    }
+    closedir(d);
+    return rc;
+}
+
+static char *read_small(const char *path, size_t cap) {
+    FILE *fp;
+    char *buf;
+    size_t n;
+
+    fp = fopen(path, "rb");
+    if (!fp) return NULL;
+    buf = malloc(cap);
+    if (!buf) { fclose(fp); return NULL; }
+    n = fread(buf, 1, cap - 1, fp);
+    fclose(fp);
+    buf[n] = '\0';
+    return buf;
+}
+
+static int plist_string(const char *xml, const char *key, char *out, size_t n) {
+    char pat[128];
+    const char *p;
+    const char *e;
+    size_t len;
+
+    if (snprintf(pat, sizeof pat, "<key>%s</key>", key) >= (int)sizeof pat)
+        return -1;
+    p = strstr(xml, pat);
+    if (!p) return -1;
+    p = strstr(p, "<string>");
+    if (!p) return -1;
+    p += 8;
+    e = strstr(p, "</string>");
+    if (!e || e < p) return -1;
+    len = (size_t)(e - p);
+    if (len >= n) return -1;
+    memcpy(out, p, len);
+    out[len] = '\0';
+    return 0;
+}
+
+static void xml_escape(const char *in, char *out, size_t n) {
+    size_t j = 0;
+
+    for (; *in && j + 6 < n; in++) {
+        const char *rep = NULL;
+        if (*in == '&') rep = "&amp;";
+        else if (*in == '<') rep = "&lt;";
+        else if (*in == '>') rep = "&gt;";
+        else if (*in == '"') rep = "&quot;";
+        if (rep) {
+            size_t k = strlen(rep);
+            memcpy(out + j, rep, k);
+            j += k;
+        } else {
+            out[j++] = *in;
+        }
+    }
+    out[j] = '\0';
+}
+
+static void app_stem(const char *path, char *out, size_t n) {
+    const char *base = strrchr(path, '/');
+    size_t len;
+
+    base = base ? base + 1 : path;
+    len = strlen(base);
+    if (ends_with_app(base) && len >= 4) len -= 4;
+    if (len >= n) len = n - 1;
+    memcpy(out, base, len);
+    out[len] = '\0';
+    if (!out[0]) snprintf(out, n, "Win32ForthZ");
+}
+
+static int write_plist(const char *path, const char *exe, const char *ident,
+                        const char *name, const char *shortv, const char *bundlev,
+                        const char *minos, const char *icon_name,
+                        const char *icon_file) {
+    FILE *fp;
+    int n;
+
+    fp = fopen(path, "wb");
+    if (!fp) return -1;
+    n = fprintf(fp,
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
+        "<!DOCTYPE plist PUBLIC \"-//Apple//DTD PLIST 1.0//EN\" "
+        "\"http://www.apple.com/DTDs/PropertyList-1.0.dtd\">\n"
+        "<plist version=\"1.0\">\n<dict>\n"
+        "\t<key>CFBundleDevelopmentRegion</key>\n\t<string>en</string>\n"
+        "\t<key>CFBundleExecutable</key>\n\t<string>%s</string>\n"
+        "\t<key>CFBundleIdentifier</key>\n\t<string>%s</string>\n"
+        "\t<key>CFBundleInfoDictionaryVersion</key>\n\t<string>6.0</string>\n"
+        "\t<key>CFBundleName</key>\n\t<string>%s</string>\n"
+        "\t<key>CFBundleDisplayName</key>\n\t<string>%s</string>\n"
+        "\t<key>CFBundlePackageType</key>\n\t<string>APPL</string>\n"
+        "\t<key>CFBundleShortVersionString</key>\n\t<string>%s</string>\n"
+        "\t<key>CFBundleVersion</key>\n\t<string>%s</string>\n"
+        "\t<key>LSMinimumSystemVersion</key>\n\t<string>%s</string>\n"
+        "\t<key>NSHighResolutionCapable</key>\n\t<true/>\n"
+        "\t<key>NSPrincipalClass</key>\n\t<string>NSApplication</string>\n",
+        exe, ident, name, name, shortv, bundlev, minos);
+    if (n < 0) { fclose(fp); return -1; }
+    if (icon_name && icon_name[0]) {
+        if (fprintf(fp, "\t<key>CFBundleIconName</key>\n\t<string>%s</string>\n",
+                    icon_name) < 0) {
+            fclose(fp);
+            return -1;
+        }
+    }
+    if (icon_file && icon_file[0]) {
+        if (fprintf(fp, "\t<key>CFBundleIconFile</key>\n\t<string>%s</string>\n",
+                    icon_file) < 0) {
+            fclose(fp);
+            return -1;
+        }
+    }
+    if (fprintf(fp, "</dict>\n</plist>\n") < 0) { fclose(fp); return -1; }
+    if (fclose(fp) != 0) return -1;
+    return 0;
+}
+
+static int write_dictionary(const char *path) {
+    uint32_t aactual, sactual, ssep;
+    FILE *fp;
+
+    aactual = *(uint32_t *)(g_rw + 12);
+    sactual = *(uint32_t *)(g_rw + 20);
+    ssep = *(uint32_t *)(g_rw + 24);
+    if (aactual < 32 || (uint64_t)aactual > MAP_SIZE) return -1;
+    if ((uint64_t)ssep + sactual > MAP_SIZE) return -1;
+    fp = fopen(path, "wb");
+    if (!fp) return -1;
+    if (fwrite(g_rw, 1, aactual, fp) != aactual) { fclose(fp); return -1; }
+    if (sactual && fwrite(g_rw + ssep, 1, sactual, fp) != sactual) {
+        fclose(fp);
+        return -1;
+    }
+    if (fclose(fp) != 0) return -1;
+    return 0;
+}
+
+static int find_template(char *out, size_t n) {
+    char exe[PATH_MAX];
+    uint32_t sz = (uint32_t)sizeof exe;
+    const char *env;
+
+    if (_NSGetExecutablePath(exe, &sz) == 0) {
+        char real[PATH_MAX];
+        char *mark;
+        if (realpath(exe, real)) {
+            mark = strstr(real, ".app/Contents/MacOS/");
+            if (mark) {
+                mark[4] = '\0';
+                if (strlen(real) < n) {
+                    memcpy(out, real, strlen(real) + 1);
+                    return 0;
+                }
+            }
+        }
+    }
+    env = getenv("W32Z_APP");
+    if (env && env[0]) {
+        char real[PATH_MAX];
+        if (realpath(env, real) && ends_with_app(real) && strlen(real) < n) {
+            memcpy(out, real, strlen(real) + 1);
+            return 0;
+        }
+    }
+    return -1;
+}
+
+static int wait_child(pid_t pid, int seconds) {
+    int status = 0;
+    int ticks = seconds * 10;
+    int i;
+
+    for (i = 0; i < ticks; i++) {
+        pid_t r = waitpid(pid, &status, WNOHANG);
+        if (r == pid)
+            return (WIFEXITED(status) && WEXITSTATUS(status) == 0) ? 0 : -1;
+        if (r < 0) return -1;
+        usleep(100000);
+    }
+    kill(pid, SIGKILL);
+    waitpid(pid, &status, 0);
+    return -1;
+}
+
+static int run_argv(char *const argv[], int seconds) {
+    pid_t pid;
+    int rc = posix_spawn(&pid, "/usr/bin/codesign", NULL, NULL, argv, environ);
+    if (rc != 0) return -1;
+    return wait_child(pid, seconds);
+}
+
+static int template_signer(const char *app, char *out, size_t n) {
+    int fds[2];
+    pid_t pid;
+    char arg0[] = "codesign";
+    char arg1[] = "-d";
+    char arg2[] = "--verbose=2";
+    char *argv[5];
+    posix_spawn_file_actions_t fa;
+    char buf[4096];
+    size_t got = 0;
+    const char *p;
+    const char *e;
+    size_t len;
+
+    argv[0] = arg0;
+    argv[1] = arg1;
+    argv[2] = arg2;
+    argv[3] = (char *)app;
+    argv[4] = NULL;
+    if (pipe(fds) != 0) return -1;
+    if (posix_spawn_file_actions_init(&fa) != 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+    }
+    posix_spawn_file_actions_adddup2(&fa, fds[1], STDERR_FILENO);
+    posix_spawn_file_actions_addclose(&fa, fds[0]);
+    if (posix_spawn(&pid, "/usr/bin/codesign", &fa, NULL, argv, environ) != 0) {
+        posix_spawn_file_actions_destroy(&fa);
+        close(fds[0]);
+        close(fds[1]);
+        return -1;
+    }
+    posix_spawn_file_actions_destroy(&fa);
+    close(fds[1]);
+    while (got + 1 < sizeof buf) {
+        ssize_t r = read(fds[0], buf + got, sizeof buf - 1 - got);
+        if (r < 0) { close(fds[0]); wait_child(pid, 10); return -1; }
+        if (r == 0) break;
+        got += (size_t)r;
+    }
+    buf[got] = '\0';
+    close(fds[0]);
+    if (wait_child(pid, 10) != 0 && !strstr(buf, "Authority=")) return -1;
+    p = strstr(buf, "Authority=");
+    if (!p) return -1;
+    p += 10;
+    e = strchr(p, '\n');
+    if (!e) e = p + strlen(p);
+    len = (size_t)(e - p);
+    while (len && (p[len - 1] == '\r' || p[len - 1] == ' ')) len--;
+    if (len == 0 || len >= n) return -1;
+    memcpy(out, p, len);
+    out[len] = '\0';
+    return 0;
+}
+
+static int sign_bundle(const char *app, const char *identity, const char *ent) {
+    char arg0[] = "codesign";
+    char arg1[] = "--force";
+    char arg2[] = "--sign";
+    char arg3[] = "--options";
+    char arg4[] = "runtime";
+    char arg5[] = "--timestamp=none";
+    char arg6[] = "--generate-entitlement-der";
+    char arg7[] = "--entitlements";
+    char *argv[12];
+
+    argv[0] = arg0;
+    argv[1] = arg1;
+    argv[2] = arg2;
+    argv[3] = (char *)identity;
+    argv[4] = arg3;
+    argv[5] = arg4;
+    argv[6] = arg5;
+    argv[7] = arg6;
+    argv[8] = arg7;
+    argv[9] = (char *)ent;
+    argv[10] = (char *)app;
+    argv[11] = NULL;
+    return run_argv(argv, 60);
+}
+
+int w32z_host_appsave(const char *path) {
+    char dest[PATH_MAX];
+    char tmp[PATH_MAX];
+    char templ[PATH_MAX];
+    char entpath[] = "/tmp/w32z-ent.XXXXXX";
+    char exe_name[256];
+    char ident[256];
+    char shortv[64];
+    char bundlev[64];
+    char minos[64];
+    char icon_name[256];
+    char icon_file[256];
+    char stem[256];
+    char stem_xml[512];
+    char exe_xml[512];
+    char ident_xml[512];
+    char signer[256];
+    char plist_path[PATH_MAX];
+    char img_path[PATH_MAX];
+    char exe_path[PATH_MAX];
+    char contents_src[PATH_MAX];
+    char contents_dst[PATH_MAX];
+    char profile[PATH_MAX];
+    char *xml = NULL;
+    int entfd = -1;
+    int rc = -1;
+    const char *used = "-";
+    struct stat st;
+
+    if (!g_rw || !path || !path[0]) {
+        appsave_msg("needs a name");
+        return -1;
+    }
+    if (resolve_dest(path, dest, sizeof dest) != 0) {
+        appsave_msg("cannot use that filename");
+        return -1;
+    }
+    if (strlen(dest) + 10 >= sizeof tmp) {
+        appsave_msg("filename is too long");
+        return -1;
+    }
+    snprintf(tmp, sizeof tmp, "%s.building", dest);
+    if (find_template(templ, sizeof templ) != 0) {
+        appsave_msg("not running inside an application");
+        return -1;
+    }
+    if (strcmp(templ, dest) == 0 || path_prefix(templ, dest) ||
+        path_prefix(dest, templ) || strcmp(templ, tmp) == 0 ||
+        path_prefix(templ, tmp) || path_prefix(tmp, templ)) {
+        appsave_msg("cannot replace the running application");
+        return -1;
+    }
+    if (lstat(dest, &st) == 0 && !S_ISDIR(st.st_mode)) {
+        appsave_msg("destination is not an application");
+        return -1;
+    }
+
+    exe_name[0] = ident[0] = shortv[0] = bundlev[0] = minos[0] = '\0';
+    icon_name[0] = icon_file[0] = '\0';
+    if (path_join(plist_path, sizeof plist_path, templ, "Contents/Info.plist") == 0) {
+        xml = read_small(plist_path, 65536);
+        if (xml) {
+            plist_string(xml, "CFBundleExecutable", exe_name, sizeof exe_name);
+            plist_string(xml, "CFBundleIdentifier", ident, sizeof ident);
+            plist_string(xml, "CFBundleShortVersionString", shortv, sizeof shortv);
+            plist_string(xml, "CFBundleVersion", bundlev, sizeof bundlev);
+            plist_string(xml, "LSMinimumSystemVersion", minos, sizeof minos);
+            plist_string(xml, "CFBundleIconName", icon_name, sizeof icon_name);
+            plist_string(xml, "CFBundleIconFile", icon_file, sizeof icon_file);
+            free(xml);
+            xml = NULL;
+        }
+    }
+    if (!exe_name[0]) snprintf(exe_name, sizeof exe_name, "Win32ForthZ");
+    if (!ident[0]) snprintf(ident, sizeof ident, "com.win32forth.Win32ForthZ");
+    if (!shortv[0]) snprintf(shortv, sizeof shortv, "0.5.1");
+    if (!bundlev[0]) snprintf(bundlev, sizeof bundlev, "3");
+    if (!minos[0]) snprintf(minos, sizeof minos, "14.0");
+    app_stem(dest, stem, sizeof stem);
+    xml_escape(stem, stem_xml, sizeof stem_xml);
+    xml_escape(exe_name, exe_xml, sizeof exe_xml);
+    xml_escape(ident, ident_xml, sizeof ident_xml);
+
+    if (lstat(tmp, &st) == 0 && rm_rf(tmp) != 0) {
+        appsave_msg("cannot replace a previous build");
+        return -1;
+    }
+    if (mkdir(tmp, 0755) != 0) {
+        appsave_msg("cannot create the application");
+        return -1;
+    }
+    if (path_join(contents_src, sizeof contents_src, templ, "Contents") ||
+        path_join(contents_dst, sizeof contents_dst, tmp, "Contents") ||
+        copy_dir(contents_src, contents_dst) != 0) {
+        appsave_msg("cannot copy the application");
+        rm_rf(tmp);
+        return -1;
+    }
+    if (path_join(plist_path, sizeof plist_path, tmp, "Contents/Info.plist") ||
+        write_plist(plist_path, exe_xml, ident_xml, stem_xml, shortv, bundlev,
+                    minos, icon_name, icon_file) != 0) {
+        appsave_msg("cannot write Info.plist");
+        rm_rf(tmp);
+        return -1;
+    }
+    if (path_join(img_path, sizeof img_path, tmp, "Contents/Resources") ||
+        mkdir_p(img_path) != 0 ||
+        path_join(img_path, sizeof img_path, tmp, "Contents/Resources/tkernel.img") ||
+        write_dictionary(img_path) != 0) {
+        appsave_msg("cannot write the dictionary");
+        rm_rf(tmp);
+        return -1;
+    }
+    {
+        char macos[PATH_MAX];
+        if (strchr(exe_name, '/') ||
+            path_join(macos, sizeof macos, tmp, "Contents/MacOS") ||
+            path_join(exe_path, sizeof exe_path, macos, exe_name) ||
+            lstat(exe_path, &st) != 0 || !S_ISREG(st.st_mode)) {
+            appsave_msg("cannot find the executable");
+            rm_rf(tmp);
+            return -1;
+        }
+    }
+    chmod(exe_path, 0755);
+
+    entfd = mkstemp(entpath);
+    if (entfd < 0 ||
+        write(entfd, appsave_ents, strlen(appsave_ents)) != (ssize_t)strlen(appsave_ents)) {
+        appsave_msg("cannot write entitlements");
+        if (entfd >= 0) {
+            close(entfd);
+            unlink(entpath);
+        }
+        rm_rf(tmp);
+        return -1;
+    }
+    close(entfd);
+
+    signer[0] = '\0';
+    template_signer(templ, signer, sizeof signer);
+    if (signer[0] && sign_bundle(tmp, signer, entpath) == 0) {
+        used = signer;
+    } else {
+        if (path_join(profile, sizeof profile, tmp,
+                      "Contents/embedded.provisionprofile") == 0)
+            unlink(profile);
+        if (sign_bundle(tmp, "-", entpath) != 0) {
+            unlink(entpath);
+            appsave_msg("cannot sign the application");
+            rm_rf(tmp);
+            return -1;
+        }
+        used = "ad-hoc";
+        appsave_msg("signed ad-hoc");
+    }
+    unlink(entpath);
+
+    if (lstat(dest, &st) == 0 && rm_rf(dest) != 0) {
+        appsave_msg("cannot replace the existing application");
+        rm_rf(tmp);
+        return -1;
+    }
+    if (rename(tmp, dest) != 0) {
+        appsave_msg("cannot finish the application");
+        rm_rf(tmp);
+        return -1;
+    }
+    fprintf(stderr, "APPSAVE: wrote %s (%s)\n", dest, used);
+    rc = 0;
+    return rc;
+}
+
 int w32z_host_save2(uint32_t haddr, uint32_t hlen,
                     uint32_t daddr, uint32_t dlen, const char *path) {
     FILE *fp;

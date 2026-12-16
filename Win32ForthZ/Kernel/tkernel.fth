@@ -9,7 +9,7 @@
 \   0x80 HOST_EMIT  0x88 HOST_KEY  0x90 HOST_KEYQ  0x98 HOST_RETC
 \   0xA0 HOST_INCLUDED  0xA8 HOST_SAVE2  0xB0 HOST_REFILL  0xB8 HOST_CLOSE
 \   0xC0 xt of (DODOES-GO)
-\   0xC8 WARM  0xD0 (EVAL-LINE)  0xD8 BYE
+\   0xC8 WARM  0xD0 (EVAL-LINE)  0xD8 BYE  0xE0 HOST_APPSAVE
 \   0x100 DP  0x104 SDP  0x108 >IN  0x10C STATE  0x110 BASE
 \   0x11C CURRENT  0x120 CONTEXT (16 cells)  0x160 SOURCE-A  0x164 SOURCE-L
 \   0x168 DOUBLE?  0x16C DOUBLE-HI  0x174 VOC-LINK
@@ -296,6 +296,37 @@ CODE SAVE2
         B       @@5
 @@4:    MOV     W0 , # -1
 @@5:    ADD     SP , SP , # 272
+        LDP     X29 , X30 , [SP] , # 16
+        MOV     W20 , W0
+        NEXT
+        END-CODE
+
+\ ( addr u -- ior )  Build a double-clickable .app around this dictionary.
+\ 224 is HOST_APPSAVE. Path cap 1023 leaves a null in the 1024-byte buffer.
+CODE (APPSAVE)
+        MOV     W6 , W20
+        LDR     W5 , [X22] , # 4
+        CMP     W6 , # 1023
+        B.LS    @@1
+        MOV     W6 , # 1023
+@@1:    STP     X29 , X30 , -16 [SP] !
+        SUB     SP , SP , # 1024
+        ADD     X7 , SP , # 0
+        ADD     X8 , X25 , W5 , UXTW
+        MOV     W9 , W6
+@@2:    CBZ     W9 , @@3
+        LDRB    W10 , [X8] , # 1
+        STRB    W10 , [X7] , # 1
+        SUB     W9 , W9 , # 1
+        B       @@2
+@@3:    STRB    WZR , [X7]
+        ADD     X0 , SP , # 0
+        LDR     X5 , 224 [X25]
+        CBZ     X5 , @@4
+        BLR     X5
+        B       @@5
+@@4:    MOV     W0 , # -1
+@@5:    ADD     SP , SP , # 1024
         LDP     X29 , X30 , [SP] , # 16
         MOV     W20 , W0
         NEXT
@@ -1625,8 +1656,38 @@ VARIABLE WCOL
         ['] INTERPRET CATCH
         ?DUP IF DUP 1+ IF ." err " . CR THEN 0 STATE ! RESET-STACKS THEN ;
 
+\ -1 in a saved application. The development image keeps 0, so COLD and
+\ the console still load autoload.fth. WARM does not clear this cell.
+VARIABLE APP-TURNKEY
+
 : AUTOLOAD
+        APP-TURNKEY @ IF EXIT THEN
         S" Win32ForthZ/Resources/AutoLoad/autoload.fth" INCLUDED ;
+
+\ One word, no spaces. .app is added when the name does not end in it.
+\ The snapshot includes the dictionary as it is now. AutoLoad does not
+\ run again in the saved application. Cells 12 and 20 are restored here.
+: APPSAVE ( -<filename>- )
+        BL WORD COUNT
+        DUP 0= IF 2DROP ." APPSAVE needs a filename" CR EXIT THEN
+        HERE 24 @ U< 0= IF
+                2DROP ." Application dictionary is full" CR EXIT
+        THEN
+        SDP @ 24 @ 16 @ + U< 0= IF
+                2DROP ." Application heads are full" CR EXIT
+        THEN
+        12 @ >R
+        20 @ >R
+        HERE 12 !
+        SDP @ 24 @ - 20 !
+        APP-TURNKEY @ >R
+        APP-TURNKEY ON
+        2DUP (APPSAVE)
+        R> APP-TURNKEY !
+        R> 20 !
+        R> 12 !
+        IF 2DROP ." Cannot write application" CR
+        ELSE ." Application " TYPE ."  written" CR THEN ;
 
 : WARM
         10 BASE !

@@ -14,7 +14,7 @@ SDK := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun -sdk macosx --show-sdk-path)
 ASFLAGS := -arch arm64 -I$(KDIR)
 CFLAGS  := -arch arm64 -isysroot $(SDK) -I$(KDIR) -Wall -Wextra -O2
 
-.PHONY: all clean test test-asm test-host test-meta test-img test-inc test-does test-locals test-lib test-eval test-circle
+.PHONY: all clean test test-asm test-host test-meta test-img test-inc test-does test-locals test-lib test-eval test-circle test-appsave
 
 all: $(BUILD)/w32z
 
@@ -92,6 +92,37 @@ test-circle: test-meta $(BUILD)/w32z_img
 	printf 'INCLUDE Win32ForthZ/Kernel/meta-self.fth\n' | $(BUILD)/w32z_img $(BUILD)/tkernel-self.img
 	cmp $(BUILD)/tkernel-self.img $(BUILD)/tkernel-next.img
 	printf '2 3 + .\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel-next.img
+
+# Dictionary snapshot inside a signed .app. Not part of `test`.
+test-appsave: test-meta $(BUILD)/w32z_img
+	rm -rf $(BUILD)/template.app $(BUILD)/Hello.app $(BUILD)/Hello.app.building
+	mkdir -p $(BUILD)/template.app/Contents/MacOS $(BUILD)/template.app/Contents/Resources
+	cp $(BUILD)/w32z_img $(BUILD)/template.app/Contents/MacOS/Win32ForthZ
+	printf '%s\n' \
+	  '<?xml version="1.0" encoding="UTF-8"?>' \
+	  '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">' \
+	  '<plist version="1.0"><dict>' \
+	  '<key>CFBundleExecutable</key><string>Win32ForthZ</string>' \
+	  '<key>CFBundleIdentifier</key><string>com.win32forth.Win32ForthZ</string>' \
+	  '<key>CFBundleName</key><string>Win32ForthZ</string>' \
+	  '<key>CFBundleShortVersionString</key><string>0.5.0</string>' \
+	  '<key>CFBundleVersion</key><string>2</string>' \
+	  '<key>LSMinimumSystemVersion</key><string>14.0</string>' \
+	  '</dict></plist>' \
+	  > $(BUILD)/template.app/Contents/Info.plist
+	printf 'INCLUDE Win32ForthZ/Kernel/appsave-test.fth\n' | W32Z_APP=$(CURDIR)/$(BUILD)/template.app $(BUILD)/w32z_img $(BUILD)/tkernel.img > $(BUILD)/appsave-save.txt
+	grep -q "extend-mac loaded" $(BUILD)/appsave-save.txt
+	grep -q "Application build/Hello.app written" $(BUILD)/appsave-save.txt
+	tail -n 8 $(BUILD)/appsave-save.txt | grep -q "^0 0 "
+	test $$(stat -f %z $(BUILD)/Hello.app/Contents/Resources/tkernel.img) -gt $$(stat -f %z $(BUILD)/tkernel.img)
+	test -x $(BUILD)/Hello.app/Contents/MacOS/Win32ForthZ
+	test -s $(BUILD)/Hello.app/Contents/Resources/tkernel.img
+	grep -q ">Hello<" $(BUILD)/Hello.app/Contents/Info.plist
+	codesign --verify --strict $(BUILD)/Hello.app
+	printf 'APP-TURNKEY @ . DEPTH .\nAPP-HI\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/Hello.app/Contents/Resources/tkernel.img > $(BUILD)/appsave-boot.txt
+	grep -q "hello-from-app" $(BUILD)/appsave-boot.txt
+	grep -q -- "-1 0  ok" $(BUILD)/appsave-boot.txt
+	! grep -q "extend-mac loaded" $(BUILD)/appsave-boot.txt
 
 clean:
 	rm -rf $(BUILD)

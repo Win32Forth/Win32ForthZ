@@ -1,6 +1,6 @@
 # Win32ForthZ development status
 
-**Current:** **0.5.0** (build **2**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, and a circular kernel build. `make test-circle` checks that three successive images match.  
+**Current:** **0.5.1** (build **3**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, a circular kernel build, and `APPSAVE`. `make test-circle` checks that three successive images match.  
 **Last updated:** 2026-12-15
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002). Cells are 32-bit inside a 64-bit ARM64 host. The Windows port is a separate project, **Win32ForthWin**. The Mac kernel now rebuilds itself.
@@ -9,10 +9,40 @@ Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Wi
 **Console header stamp** (`App/ConsoleView.swift` `banner`):
 
 ```text
-=== Win32ForthZ 0.5.0 === Dec 15, 2026 9:56 PM ===
+=== Win32ForthZ 0.5.1 === Dec 15, 2026 10:43 PM ===
 ```
 
 ---
+
+## v0.5.1 — Save a double-clickable application
+
+**Version strings:** marketing **0.5.1**, build **3**. Bundle `com.win32forth.Win32ForthZ`, team `X5YCJL3LJ8`.
+
+**Release:** GitHub release `v0.5.1`. The asset is `Win32ForthZ-0.5.1.dmg`. Open the disk image and drag `Win32ForthZ.app` onto the Applications folder. Apple Silicon, macOS 14 or later. The app in that image is signed `Developer ID Application: Thomas Zimmer (X5YCJL3LJ8)`. It is not notarized. On another Mac, if Gatekeeper refuses the first open, right-click `Win32ForthZ.app`, choose Open, then Open.
+
+### Save a program
+
+The development image on disk stays kernel-only. Startup still INCLUDEs the Library into the live dictionary. `APPSAVE` writes that live dictionary into a new `.app`. The new app does not read `autoload.fth` again.
+
+The console starts by running the word named `AUTOLOAD`. In the development app that word loads the Library. In a saved app, `APP-TURNKEY` is set and the kernel `AUTOLOAD` returns at once, which leaves the `ok` prompt. Define `AUTOLOAD` as your program before you save, and the saved app runs that program:
+
+```
+INCLUDE myprog.fth
+: AUTOLOAD  GO ;
+APPSAVE W32FZ.app
+```
+
+`GO` has stack effect `( -- )`. When `GO` returns, the `ok` prompt appears. `GO` has to return. A `BEGIN` … `AGAIN` loop never reaches the prompt.
+
+`APPSAVE` takes one word. A name that does not end in `.app` gets that suffix. A relative name is written in the console's current directory. The startup banner prints that directory. On this machine it is the project folder, `Documents/XCodeProjects/Win32ForthZ`, so the example above writes `W32FZ.app` there. The path cannot contain a space. The Finder name is the filename. The console stamp stays `Win32ForthZ 0.5.1`.
+
+The dictionary in the file is whatever is compiled when you save: kernel, Library, and `myprog.fth`. Quit the development console and run Win32ForthZ again when you want the original `AUTOLOAD` back. `APPSAVE` restores `APP-TURNKEY` in the development image after the file is written. Heap blocks from `ALLOCATE` are not in the file. Colon words, variables, and values are.
+
+`make test-appsave` checks this path. It is not part of `make test`.
+
+- `(APPSAVE)` calls `w32z_host_appsave` through origin `0xE0`. The host copies the running `.app`, replaces `Contents/Resources/tkernel.img`, and signs the copy. Cells 12 and 20 in the snapshot are HERE and the head size. They are restored in the development image after the write.
+- The kernel image is 23040 bytes of dictionary plus 7840 bytes of heads.
+- A saved app can `APPSAVE` again. It copies the app that is running.
 
 ## v0.5.0 — Circular kernel build
 

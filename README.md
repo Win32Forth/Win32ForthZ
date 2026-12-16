@@ -2,7 +2,7 @@
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002).
 
-**Current:** 0.5.0 (build 2) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel. The running kernel writes the next kernel image (`make test-circle`). Startup AUTOLOAD INCLUDEs the portable Library (`SEE`, temporary `WORDS`, locals). `make test-img` prints `5`. See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
+**Current:** 0.5.1 (build 3) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel. The running kernel writes the next kernel image (`make test-circle`). Startup AUTOLOAD INCLUDEs the portable Library (`SEE`, temporary `WORDS`, locals). `APPSAVE` writes that dictionary into a double-clickable `.app`. `make test-img` prints `5`. See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
 
 Cells are 32-bit. Forth addresses are offsets from the image origin, matching classic Win32Forth EDI-relative addressing. The host process is 64-bit ARM64; Apple Silicon has no 32-bit processes.
 
@@ -51,6 +51,24 @@ INCLUDE Win32ForthZ/Resources/Library/extend-mac.fth
 ```
 
 CLI `build/w32z` is the slim host kernel used to meta-compile. `build/w32z_img` COLD also runs AUTOLOAD (CWD must be the project folder).
+
+## Save a program
+
+Load your source, name the startup word `AUTOLOAD`, then save. The console runs whatever word is named `AUTOLOAD` when the saved app opens.
+
+```
+INCLUDE myprog.fth
+: AUTOLOAD  GO ;
+APPSAVE W32FZ.app
+```
+
+`GO` is any word in that file with stack effect `( -- )`. `W32FZ.app` is written in the console's current directory. On this machine that directory is the project folder, and the startup banner prints it. A name with no `.app` suffix gets one. The name is one word, so the path cannot contain a space.
+
+The saved dictionary is whatever is compiled at that moment: kernel, library, and `myprog.fth`. The saved app does not INCLUDE `extend-mac.fth` again. When `GO` returns, the `ok` prompt appears. `GO` has to return. A `BEGIN` … `AGAIN` loop never reaches the prompt.
+
+That `AUTOLOAD` stays in the console where you typed it. Quit Win32ForthZ and run it again when you want the development AutoLoad back. The kernel image on disk stays kernel-only.
+
+`APPSAVE` copies the running Win32ForthZ app, so the result is Apple Silicon and macOS 14 or later. Saved from the Xcode app, it carries that app's signature. The GitHub release of Win32ForthZ itself is `Win32ForthZ-0.5.1.dmg`: open it and drag `Win32ForthZ.app` onto the Applications folder.
 
 ## Kernel notes
 
