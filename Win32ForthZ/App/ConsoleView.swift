@@ -21,7 +21,7 @@ extension Notification.Name {
     static let toolsViewDocs = Notification.Name("Win32ForthZViewDocs")
 }
 
-private let banner = "=== Win32ForthZ 0.5.1 === Dec 15, 2026 10:43 PM ===\n"
+private let banner = "=== Win32ForthZ 0.6.0 === Dec 16, 2026 11:17 AM ===\n"
 
 struct ConsoleView: View {
     @State private var consoleText = banner
@@ -187,8 +187,29 @@ struct ConsoleView: View {
         return true
     }
 
+    /// Monospace cells that fit in the text view. WORDS wraps to this width.
+    private func updateConsoleSize() {
+        guard let textView = consoleTextView else { return }
+        let font = textView.font ?? NSFont.monospacedSystemFont(ofSize: 13, weight: .regular)
+        let charWidth = max(font.maximumAdvancement.width, 1)
+        let charHeight = max(font.boundingRectForFont.height, 1)
+        let pad = (textView.textContainer?.lineFragmentPadding ?? 0) * 2
+        let inset = textView.textContainerInset.width * 2
+        let width = textView.bounds.width > 1
+            ? textView.bounds.width
+            : (textView.textContainer?.containerSize.width ?? 0)
+        let usable = max(0, width - pad - inset)
+        var cols = Int(usable / charWidth)
+        if cols < 20 { cols = 80 }
+        let scrollH = textView.enclosingScrollView?.contentSize.height ?? textView.bounds.height
+        var rows = Int(scrollH / charHeight)
+        if rows < 1 { rows = 24 }
+        kernel.noteConsoleSize(cols: cols, rows: rows)
+    }
+
     private func commitUserInput() {
         guard !isRecallingHistory else { return }
+        updateConsoleSize()
         let userPortion = String(consoleText.dropFirst(protectedLength))
         if userPortion.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
             commitEmptyLine()

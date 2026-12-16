@@ -10,9 +10,10 @@
 \   0xA0 HOST_INCLUDED  0xA8 HOST_SAVE2  0xB0 HOST_REFILL  0xB8 HOST_CLOSE
 \   0xC0 xt of (DODOES-GO)
 \   0xC8 WARM  0xD0 (EVAL-LINE)  0xD8 BYE  0xE0 HOST_APPSAVE
+\   0xE8 console x  0xEC y  0xF0 cols  0xF4 rows  (loader writes these)
 \   0x100 DP  0x104 SDP  0x108 >IN  0x10C STATE  0x110 BASE
 \   0x11C CURRENT  0x120 CONTEXT (16 cells)  0x160 SOURCE-A  0x164 SOURCE-L
-\   0x168 DOUBLE?  0x16C DOUBLE-HI  0x174 VOC-LINK
+\   0x168 DOUBLE?  0x16C DOUBLE-HI  0x170 OP  0x174 VOC-LINK
 \   0x184 SP0  0x188 RP0  0x18C LP
 \   0x200 POCKET  0x320 TIB
 \ CODE starts at 0x1000.
@@ -123,6 +124,289 @@ LABEL LOCAL+!
         NEXT
         END-CODE
 
+\ Class runtimes. CFA cells hold the code offset. DOCLASS / DO|CLASS match
+\ DODOES so :Class and |Class are not every DOES> word. OP is origin+368.
+\ Ivar layout: CFA, offset, store-runtime, plus-runtime.
+\ Method node: link, hash, m0cfa, m1cfa, #locals, #args, pad, pad, body.
+
+LABEL DOOBJ
+        STR     W20 , -4 [X22] !
+        SUB     X0 , X21 , X25
+        ADD     W20 , W0 , # 8
+        NEXT
+        END-CODE
+
+LABEL DOCLASS
+        STR     W20 , -4 [X22] !
+        SUB     X0 , X21 , X25
+        ADD     W20 , W0 , # 4
+        STR     W20 , -4 [X22] !
+        SUB     X0 , X21 , X25
+        MOV     W20 , W0
+        LDR     W0 , 192 [X25]
+        ADD     X21 , X25 , W0 , UXTW
+        LDR     W0 , [X21]
+        ADD     X1 , X27 , W0 , UXTW
+        BR      X1
+        END-CODE
+
+LABEL DO|CLASS
+        STR     W20 , -4 [X22] !
+        SUB     X0 , X21 , X25
+        ADD     W20 , W0 , # 4
+        STR     W20 , -4 [X22] !
+        SUB     X0 , X21 , X25
+        MOV     W20 , W0
+        LDR     W0 , 192 [X25]
+        ADD     X21 , X25 , W0 , UXTW
+        LDR     W0 , [X21]
+        ADD     X1 , X27 , W0 , UXTW
+        BR      X1
+        END-CODE
+
+LABEL (&IV)
+        STR     W20 , -4 [X22] !
+        LDR     W0 , 4 [X21]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        MOV     W20 , W0
+        NEXT
+        END-CODE
+
+LABEL (IV@)
+        STR     W20 , -4 [X22] !
+        LDR     W0 , 4 [X21]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        LDR     W20 , [X0]
+        NEXT
+        END-CODE
+
+LABEL (IV!)
+        SUB     X1 , X21 , # 4
+        LDR     W0 , [X1]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        STR     W20 , [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+LABEL (IV+!)
+        SUB     X1 , X21 , # 8
+        LDR     W0 , [X1]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        LDR     W2 , [X0]
+        ADD     W2 , W2 , W20
+        STR     W2 , [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+LABEL (IVC@)
+        STR     W20 , -4 [X22] !
+        LDR     W0 , 4 [X21]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        LDRB    W20 , [X0]
+        NEXT
+        END-CODE
+
+LABEL (IVC!)
+        SUB     X1 , X21 , # 4
+        LDR     W0 , [X1]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        STRB    W20 , [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+LABEL (IVC+!)
+        SUB     X1 , X21 , # 8
+        LDR     W0 , [X1]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        LDRB    W2 , [X0]
+        ADD     W2 , W2 , W20
+        STRB    W2 , [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+LABEL (IVW@)
+        STR     W20 , -4 [X22] !
+        LDR     W0 , 4 [X21]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        LDRB    W2 , [X0]
+        ADD     X0 , X0 , # 1
+        LDRB    W3 , [X0]
+        LSL     W3 , W3 , # 8
+        ORR     W20 , W2 , W3
+        NEXT
+        END-CODE
+
+LABEL (IVW!)
+        SUB     X1 , X21 , # 4
+        LDR     W0 , [X1]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        STRB    W20 , [X0]
+        ADD     X0 , X0 , # 1
+        LSR     W2 , W20 , # 8
+        STRB    W2 , [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+LABEL (IVW+!)
+        SUB     X1 , X21 , # 8
+        LDR     W0 , [X1]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        LDRB    W2 , [X0]
+        ADD     X1 , X0 , # 1
+        LDRB    W3 , [X1]
+        LSL     W3 , W3 , # 8
+        ORR     W2 , W2 , W3
+        ADD     W2 , W2 , W20
+        STRB    W2 , [X0]
+        LSR     W3 , W2 , # 8
+        STRB    W3 , [X1]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+\ Doubles match Fkernel: cell+0 is high, cell+4 is low. TOS is high.
+LABEL (IVD@)
+        STR     W20 , -4 [X22] !
+        LDR     W0 , 4 [X21]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        LDR     W2 , 4 [X0]
+        STR     W2 , -4 [X22] !
+        LDR     W20 , [X0]
+        NEXT
+        END-CODE
+
+LABEL (IVD!)
+        SUB     X1 , X21 , # 4
+        LDR     W0 , [X1]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        STR     W20 , [X0]
+        LDR     W20 , [X22] , # 4
+        STR     W20 , 4 [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+LABEL (IVD+!)
+        SUB     X1 , X21 , # 8
+        LDR     W0 , [X1]
+        LDR     W1 , 368 [X25]
+        ADD     W0 , W0 , W1
+        ADD     X0 , X25 , W0 , UXTW
+        LDR     W4 , [X22] , # 4
+        LDR     W2 , 4 [X0]
+        ADD     W2 , W2 , W4
+        CMP     W2 , W4
+        MOV     W5 , # 0
+        B.CS    @@1
+        MOV     W5 , # 1
+@@1:    LDR     W3 , [X0]
+        ADD     W3 , W3 , W20
+        ADD     W3 , W3 , W5
+        STR     W3 , [X0]
+        STR     W2 , 4 [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+\ W is the m0cfa cell. Save IP, OP, LP. Object is TOS.
+LABEL M0CFA
+        SUB     X0 , X19 , X25
+        STR     W0 , -4 [X23] !
+        LDR     W0 , 368 [X25]
+        STR     W0 , -4 [X23] !
+        LDR     W0 , 396 [X25]
+        STR     W0 , -4 [X23] !
+        SUB     X0 , X23 , X25
+        STR     W0 , 396 [X25]
+        SUB     X0 , X21 , X25
+        ADD     W0 , W0 , # 8
+        ADD     X19 , X25 , W0 , UXTW
+        STR     W20 , 368 [X25]
+        LDR     W20 , [X22] , # 4
+        LDRB    W0 , [X19] , # 1
+        LDRB    W1 , [X19] , # 1
+        ADD     X19 , X19 , # 2
+        LSL     W0 , W0 , # 2
+        SUB     X23 , X23 , X0
+        CBZ     W1 , @@2
+@@1:    STR     W20 , -4 [X23] !
+        LDR     W20 , [X22] , # 4
+        SUB     W1 , W1 , # 1
+        CBNZ    W1 , @@1
+@@2:    NEXT
+        END-CODE
+
+\ W is the m1cfa cell. Inline offset is at IP.
+\ Fkernel adds that offset to the current OP. It does not pop TOS.
+LABEL M1CFA
+        LDR     W2 , [X19] , # 4
+        SUB     X0 , X19 , X25
+        STR     W0 , -4 [X23] !
+        LDR     W0 , 368 [X25]
+        STR     W0 , -4 [X23] !
+        LDR     W0 , 396 [X25]
+        STR     W0 , -4 [X23] !
+        SUB     X0 , X23 , X25
+        STR     W0 , 396 [X25]
+        SUB     X0 , X21 , X25
+        ADD     W0 , W0 , # 4
+        ADD     X19 , X25 , W0 , UXTW
+        LDR     W0 , 368 [X25]
+        ADD     W0 , W0 , W2
+        STR     W0 , 368 [X25]
+        LDRB    W0 , [X19] , # 1
+        LDRB    W1 , [X19] , # 1
+        ADD     X19 , X19 , # 2
+        LSL     W0 , W0 , # 2
+        SUB     X23 , X23 , X0
+        CBZ     W1 , @@2
+@@1:    STR     W20 , -4 [X23] !
+        LDR     W20 , [X22] , # 4
+        SUB     W1 , W1 , # 1
+        CBNZ    W1 , @@1
+@@2:    NEXT
+        END-CODE
+
+CODE UNNESTM
+        LDR     W0 , 396 [X25]
+        ADD     X23 , X25 , W0 , UXTW
+        LDR     W0 , [X23] , # 4
+        STR     W0 , 396 [X25]
+        LDR     W0 , [X23] , # 4
+        STR     W0 , 368 [X25]
+        LDR     W0 , [X23] , # 4
+        ADD     X19 , X25 , W0 , UXTW
+        NEXT
+        END-CODE
+
 256 CONSTANT DP
 260 CONSTANT SDP
 264 CONSTANT >IN
@@ -134,6 +418,7 @@ LABEL LOCAL+!
 356 CONSTANT SOURCE-L
 360 CONSTANT DOUBLE?
 364 CONSTANT DOUBLE-HI
+368 CONSTANT OP
 372 CONSTANT VOC-LINK
 388 CONSTANT SP0
 392 CONSTANT RP0
@@ -153,6 +438,24 @@ ASSEMBLER DODOES META CONSTANT (DODOES)
 ASSEMBLER LOCAL@ META CONSTANT (LOCAL@)
 ASSEMBLER LOCAL! META CONSTANT (LOCAL!)
 ASSEMBLER LOCAL+! META CONSTANT (LOCAL+!)
+ASSEMBLER DOOBJ META CONSTANT DOOBJ
+ASSEMBLER DOCLASS META CONSTANT (DOCLASS)
+ASSEMBLER DO|CLASS META CONSTANT (DO|CLASS)
+ASSEMBLER (&IV) META CONSTANT (&IV)
+ASSEMBLER (IV@) META CONSTANT (IV@)
+ASSEMBLER (IV!) META CONSTANT (IV!)
+ASSEMBLER (IV+!) META CONSTANT (IV+!)
+ASSEMBLER (IVC@) META CONSTANT (IVC@)
+ASSEMBLER (IVC!) META CONSTANT (IVC!)
+ASSEMBLER (IVC+!) META CONSTANT (IVC+!)
+ASSEMBLER (IVW@) META CONSTANT (IVW@)
+ASSEMBLER (IVW!) META CONSTANT (IVW!)
+ASSEMBLER (IVW+!) META CONSTANT (IVW+!)
+ASSEMBLER (IVD@) META CONSTANT (IVD@)
+ASSEMBLER (IVD!) META CONSTANT (IVD!)
+ASSEMBLER (IVD+!) META CONSTANT (IVD+!)
+ASSEMBLER M0CFA META CONSTANT M0CFA
+ASSEMBLER M1CFA META CONSTANT M1CFA
 
 CODE UNNEST
         LDR     W0 , [X23] , # 4
@@ -169,6 +472,19 @@ CODE EXIT
 CODE LIT
         STR     W20 , -4 [X22] !
         LDR     W20 , [X19] , # 4
+        NEXT
+        END-CODE
+
+\ Inline operand of the colon word that called us. Fkernel @(IP)
+\ reads the return address, not the interpreter IP. A colon R>
+\ would see this word's own return instead of that operand.
+CODE @(IP)
+        STR     W20 , -4 [X22] !
+        LDR     W0 , [X23]
+        ADD     X1 , X25 , W0 , UXTW
+        LDR     W20 , [X1]
+        ADD     W0 , W0 , # 4
+        STR     W0 , [X23]
         NEXT
         END-CODE
 
@@ -913,7 +1229,16 @@ CODE R>DROP
 : SQUARE DUP * ;
 : MOD    2DUP / * - ;
 : /MOD   2DUP MOD -ROT / ;
-: /STRING  DUP >R - SWAP R> + SWAP ;
+\ Fkernel /STRING. A positive n past the end yields length 0.
+\ A negative n still extends the string. Class do_message does
+\ 1 /STRING on a zero-length SCAN remainder.
+: /STRING  ( addr len n -- addr' len' )
+        DUP 0 >
+        IF
+                2DUP SWAP U< 0=
+                IF DROP DUP THEN
+        THEN
+        DUP >R - SWAP R> + SWAP ;
 : WITHIN  OVER - >R - R> U< ;
 : COUNT  DUP 1+ SWAP C@ ;
 : MOVE  ( from to len -- )
@@ -1413,10 +1738,16 @@ VARIABLE LOCFLG
 
 : DOES>  ['] (DOES) COMPILE, ; IMMEDIATE
 
+\ If the delimiter is absent, >IN stops at the end of the line.
+\ Adding one past that made WORD scan the byte after SOURCE.
 : PARSE  ( char -- addr len )
         >R SOURCE >IN @ /STRING
         2DUP R> SCAN NIP -
-        DUP 1+ >IN +! ;
+        DUP >R
+        SOURCE NIP >IN @ -
+        R@ =
+        IF R> >IN +!
+        ELSE R> 1+ >IN +! THEN ;
 
 : +PLACE  ( addr u dest -- )
         >R
@@ -1524,9 +1855,11 @@ VARIABLE HEAP-PTR
                 [CHAR] ) =
         UNTIL ; IMMEDIATE
 
-\ Fkernel.f PARMFIND without FIND-BUFFER (WORD is already in POCKET)
-\ and without DUP>R NIP DROP R>, which drops the string on a miss.
+\ Fkernel FIND is a defer: Class.fth does ' msgFind IS FIND.
+\ FIND-XT 0 runs the kernel search. A non-zero xt replaces it.
+VARIABLE FIND-XT
 : FIND  ( str -- str 0 | cfa flag )
+        FIND-XT @ ?DUP IF EXECUTE EXIT THEN
         PARMS @ 1 < STATE @ 0= OR IF (FIND) EXIT THEN
         PFIND ?DUP 0= IF (FIND) THEN ;
 

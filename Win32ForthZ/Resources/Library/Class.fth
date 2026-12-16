@@ -8,14 +8,11 @@
 \ Font, ColorObject, Menu, CALLBACK, and WinLibrary stay on Windows (or get
 \ a Mac host with an NSView handle table — see Resources/Docs/CLASS.md).
 \
-\ Cannot FLOAD on tkernel yet. tkernel has DOES>, VOCABULARY, POSTPONE,
-\ ALLOCATE. Still needs: voc-pfa-size extra cells, ((findm)),
-\ method-hash/add-hash/unhash (primhash.fth), doClass/doObj/do|Class,
-\ ivar CODE (iv@ iv! …), unnestm, m0cfa/m1cfa, locals, LocalAlloc,
-\ FIND hook (msgFind), chains.
+\ extend-mac.fth INCLUDEs this file after Class-mac.fth. Rectangle
+\ builds. Bit-field ivars still need a real DOES> (Compat CALL, is DROP).
+\ A method that uses { } does not match UNNESTM. Object, String, and
+\ Rectangle do not use { }.
 \ The original FIND-METHOD error path called MessageBox; this copy ABORTs.
-\
-\ Load order on a ready kernel: primhash.fth then Class.fth.
 
 cr .( Loading Primitive Object Class...)
 

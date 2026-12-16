@@ -8,6 +8,7 @@ INCLUDE Win32ForthZ/Resources/Library/Primutil.f  SP-CLEAR
 INCLUDE Win32ForthZ/Resources/Library/START-STOP.F
 INCLUDE Win32ForthZ/Resources/Library/Nforget.f  SP-CLEAR
 INCLUDE Win32ForthZ/Resources/Library/POINTER.F
+INCLUDE Win32ForthZ/Resources/Library/DBGSRC1.F
 INCLUDE Win32ForthZ/Resources/Library/DTHREAD.F  SP-CLEAR
 INCLUDE Win32ForthZ/Resources/Library/Order.f
 INCLUDE Win32ForthZ/Resources/Library/MODULE.F
@@ -18,58 +19,28 @@ INCLUDE Win32ForthZ/Resources/Library/Fcases.f  SP-CLEAR
 INCLUDE Win32ForthZ/Resources/Library/ASSERT.F
 INCLUDE Win32ForthZ/Resources/Library/PRIMHASH.F
 INCLUDE Win32ForthZ/Resources/Library/SEE.F  SP-CLEAR
+\ Debug.f ticks Fkernel names. tkernel uses UNNEST / UNNESTP.
+' UNNEST CONSTANT 'EXIT
+synonym EXITP UNNESTP
+synonym _EXIT UNNEST
+synonym EXITM UNNESTM
+: &LOCAL  0 ;
+INCLUDE Win32ForthZ/Resources/Library/Debug.f  SP-CLEAR
 INCLUDE Win32ForthZ/Resources/Library/BUILD.F
 INCLUDE Win32ForthZ/Resources/Library/Later.f
+INCLUDE Win32ForthZ/Resources/Library/KEYBOARD.F
 
-\ WORDS.F stays in the tree untrimmed. Locals and DO compile cleanly
-\ (tlocals-test), but loading WORDS.F still aborts inside : WORDS —
-\ after the inner ELSE, FIND no longer sees the kernel word CONTEXT
-\ ("CONTEXT is undefined"). The temporary WORDS below does not use locals.
-\ INCLUDE Win32ForthZ/Resources/Library/WORDS.F
-0 PARMS !
-RESET-STACKS
+\ Original WORDS.F. Optional name, CONSTANTS, with-address, on-allwords.
+INCLUDE Win32ForthZ/Resources/Library/WORDS.F
 
-CREATE W-POCKET MAXSTRING ALLOT
-VARIABLE W-CNT
+\ Class.fth is the portable class language. Class-mac.fth is the Mac
+\ bodies (METHOD-HASH, DOES>, TO, ivar runtimes are in the kernel).
+\ FLOAT.F stays out: code >fregs is x86 FPU (fwait, frstor, fstcw),
+\ and the file starts with ANEW and fcall postpone call.
+INCLUDE Win32ForthZ/Resources/Library/Class-mac.fth
+INCLUDE Win32ForthZ/Resources/Library/Class.fth
 
-: W-MATCH?  ( nfa -- nfa f )
-        W-POCKET C@ 0= IF TRUE EXIT THEN
-        DUP NFA-COUNT DUP 32 U> IF 2DROP 0 EXIT THEN
-        W-POCKET COUNT SEARCH NIP NIP ;
-
-RESET-STACKS
-: (WLIST)  ( voc -- )
-        DUP VOC#THREADS
-        DUP 1 512 WITHIN 0= IF 2DROP EXIT THEN
-        0
-        BEGIN 2DUP > WHILE
-                2 PICK OVER CELLS +
-                BEGIN @ DUP WHILE
-                        (SYS-LFA?) 0= IF DROP 0
-                        ELSE DUP L>NAME
-                             DUP C@ 63 AND 1 32 WITHIN
-                             IF W-MATCH?
-                                IF .ID  1 W-CNT +!
-                                ELSE DROP THEN
-                             ELSE 2DROP 0 THEN
-                        THEN
-                REPEAT DROP
-                1+
-        REPEAT 2DROP DROP ;
-
-RESET-STACKS
-: WORDS  ( -<optional_name>- )
-        0 W-CNT !
-        0 WCOL !
-        W-POCKET OFF
-        BL WORD ?UPPERCASE C@
-        IF POCKET COUNT W-POCKET PLACE THEN
-        CONTEXT @ ['] (WLIST) CATCH IF DROP THEN
-        CR ." Displayed " W-CNT @ U. ." words" CR ;
-
-\ ENVIRON.F currently SIGSEGVs at INCLUDE return (ENVIRONMENT
-\ voc + ANS 2CONSTANTs). Load it later; WORDS does not need it.
-\ INCLUDE Win32ForthZ/Resources/Library/ENVIRON.F
+INCLUDE Win32ForthZ/Resources/Library/ENVIRON.F
 RESET-STACKS
 
 CR .( extend-mac loaded) CR

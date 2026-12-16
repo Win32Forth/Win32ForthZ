@@ -28,6 +28,7 @@
 #include <sys/stat.h>
 #include <sys/ucontext.h>
 #include <sys/wait.h>
+#include <sys/ioctl.h>
 #include <unistd.h>
 
 #include <spawn.h>
@@ -53,6 +54,11 @@ extern char **environ;
 #define HOST_REFILL     0xB0
 #define HOST_CLOSE      0xB8
 #define HOST_APPSAVE    0xE0
+/* Gap before DP at 0x100. Forth GETXY / GETCOLROW read these. */
+#define CON_X           0xE8
+#define CON_Y           0xEC
+#define CON_COLS        0xF0
+#define CON_ROWS        0xF4
 #define V_WARM          0xC8
 #define V_EVAL          0xD0
 #define V_BYE           0xD8
@@ -129,8 +135,56 @@ static void on_fault(int sig, siginfo_t *si, void *u) {
 }
 extern void w32z_img_retc(void);
 
+static int con_x, con_y, con_cols = 80, con_rows = 24;
+static int con_explicit;
+
+static void console_publish(uint8_t *rw) {
+    if (!rw) return;
+    if (con_cols < 1) con_cols = 80;
+    if (con_rows < 1) con_rows = 24;
+    *(uint32_t *)(rw + CON_X) = (uint32_t)con_x;
+    *(uint32_t *)(rw + CON_Y) = (uint32_t)con_y;
+    *(uint32_t *)(rw + CON_COLS) = (uint32_t)con_cols;
+    *(uint32_t *)(rw + CON_ROWS) = (uint32_t)con_rows;
+}
+
+static void console_sync_size(void) {
+    struct winsize ws;
+    if (con_explicit) return;
+    if (!isatty(STDOUT_FILENO)) return;
+    if (ioctl(STDOUT_FILENO, TIOCGWINSZ, &ws) != 0) return;
+    if (ws.ws_col >= 20) con_cols = (int)ws.ws_col;
+    if (ws.ws_row >= 1) con_rows = (int)ws.ws_row;
+}
+
+/* Term.c emit/wrap. LF is our CR (10 EMIT): column returns to 0. */
+static void console_note(unsigned char c) {
+    console_sync_size();
+    if (c == '\n' || c == '\r') {
+        con_x = 0;
+        if (c == '\n') con_y++;
+    } else if (c == 8) {
+        if (con_x > 0) con_x--;
+    } else if (c != 7) {
+        con_x++;
+        if (con_cols > 0 && con_x >= con_cols) {
+            con_x = 0;
+            con_y++;
+        }
+    }
+    console_publish(g_rw);
+}
+
+void kernel_set_console_size(int cols, int rows) {
+    if (cols > 0) con_cols = cols;
+    if (rows > 0) con_rows = rows;
+    con_explicit = 1;
+    console_publish(g_rw);
+}
+
 static void img_emit(int c) {
     unsigned char b = (unsigned char)c;
+    console_note(b);
     if (emit_fn) {
         if (emit_len < EMIT_BUF)
             emit_buf[emit_len++] = b;
@@ -163,12 +217,45 @@ static uint32_t sa_stack[MAX_INC];
 static uint32_t sl_stack[MAX_INC];
 static int inc_depth;
 
+/* Original Fkernel DEFEXT$ is "F". Try the name as given, then .f, then .F
+ * when the last path component has no dot. Names that already end in
+ * .fth, .F, or .f are opened once. */
+static int path_has_ext(const char *path) {
+    const char *base = path;
+    const char *s;
+
+    for (s = path; *s; s++) {
+        if (*s == '/' || *s == '\\') base = s + 1;
+    }
+    for (s = base; *s; s++) {
+        if (*s == '.') return 1;
+    }
+    return 0;
+}
+
+static FILE *fopen_forth(const char *path) {
+    FILE *fp;
+    char alt[PATH_MAX];
+    size_t n;
+
+    fp = fopen(path, "r");
+    if (fp || path_has_ext(path)) return fp;
+    n = strlen(path);
+    if (n + 3 >= sizeof alt) return NULL;
+    memcpy(alt, path, n);
+    memcpy(alt + n, ".f", 3);
+    fp = fopen(alt, "r");
+    if (fp) return fp;
+    alt[n + 1] = 'F';
+    return fopen(alt, "r");
+}
+
 static int img_open_inc(const char *path) {
     FILE *fp;
     uint8_t *img;
 
     if (!g_rw || !path || !path[0]) return 0;
-    fp = fopen(path, "r");
+    fp = fopen_forth(path);
     if (!fp) return 0;
     if (inc_depth >= MAX_INC) {
         fclose(fp);
@@ -287,6 +374,7 @@ static void plant_hosts(uint8_t *rw) {
     *(void **)(rw + HOST_CLOSE)    = (void *)(uintptr_t)img_close_inc;
     *(void **)(rw + HOST_SAVE2)    = (void *)(uintptr_t)w32z_host_save2;
     *(void **)(rw + HOST_APPSAVE)  = (void *)(uintptr_t)w32z_host_appsave;
+    console_publish(rw);
     *(uint32_t *)(rw + V_SP0)  = (uint32_t)(MAP_SIZE - 0x2000);
     *(uint32_t *)(rw + V_RP0)  = (uint32_t)(MAP_SIZE - 0x1000);
 }
@@ -991,8 +1079,8 @@ int w32z_host_appsave(const char *path) {
     }
     if (!exe_name[0]) snprintf(exe_name, sizeof exe_name, "Win32ForthZ");
     if (!ident[0]) snprintf(ident, sizeof ident, "com.win32forth.Win32ForthZ");
-    if (!shortv[0]) snprintf(shortv, sizeof shortv, "0.5.1");
-    if (!bundlev[0]) snprintf(bundlev, sizeof bundlev, "3");
+    if (!shortv[0]) snprintf(shortv, sizeof shortv, "0.6.0");
+    if (!bundlev[0]) snprintf(bundlev, sizeof bundlev, "4");
     if (!minos[0]) snprintf(minos, sizeof minos, "14.0");
     app_stem(dest, stem, sizeof stem);
     xml_escape(stem, stem_xml, sizeof stem_xml);

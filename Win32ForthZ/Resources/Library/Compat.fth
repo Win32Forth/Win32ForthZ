@@ -22,7 +22,7 @@ VARIABLE DEFER-LIST  DEFER-LIST OFF
 
 : \S  BEGIN REFILL 0= UNTIL ; IMMEDIATE
 
-: _?CR  DROP CR ;
+\ _?CR is redefined once GETXY exists. Primutil's _M?CR calls that word.
 : SET-CONSIZE  2DROP ;
 
 VARIABLE ?LOADING  ?LOADING ON
@@ -204,6 +204,9 @@ VARIABLE HLD
 : ?LEAVE  POSTPONE IF POSTPONE LEAVE POSTPONE THEN ; IMMEDIATE
 
 : (SOURCE)  SOURCE-A ;
+\ Win32Forth 2@ leaves the cell at a1 on top. ANS 2@ leaves a1+4 on top.
+\ Class.f 2@ swap is written for the Win32Forth order, matching 2!.
+: 2@        ( a1 -- d1 )  DUP CELL+ @ SWAP @ ;
 : 2!        SWAP OVER ! CELL+ ! ;
 
 : EVALUATE  ( addr len -- )
@@ -225,7 +228,8 @@ VARIABLE HLD
 : D=        ROT = >R = R> AND ;
 : 4DROP     2DROP 2DROP ;
 : do2value  (DODOES) ;
-: @(IP)     R> DUP @ SWAP CELL+ >R ;
+\ @(IP) is CODE in tkernel. It advances the caller's return address.
+\ A colon R> would read @(IP)'s own return, not the inline operand.
 
 : SIZESTATE  0 ;
 
@@ -242,10 +246,30 @@ VARIABLE HLD
 CREATE FIND-BUFFER  260 ALLOT
 CREATE LOADFILE     0 ,
 
+\ Kernel NUMBER? is ( addr len -- n f ). Primutil new-number? and
+\ 0xNUMBER? were written for Fkernel ( addr len -- dlo dhi f ).
+\ Tick the kernel words before DOUBLE? becomes a VALUE.
+\ _NUMBER stays bound to the single-cell NUMBER? compiled above.
+' NUMBER? ALIAS (SINGLE-NUMBER?)
+' DOUBLE? ALIAS (K-DOUBLE?)
+' DOUBLE-HI ALIAS (K-DOUBLE-HI)
+
 0 VALUE DOUBLE?
 DEFER NUMBER
 : _NUMBER  COUNT NUMBER? 0= ?MISSING 0 SWAP ;
 ' _NUMBER IS NUMBER
+
+: NUMBER?  ( addr len -- dlo dhi true | addr len false )
+        2DUP (SINGLE-NUMBER?)
+        IF
+                >R 2DROP R>
+                (K-DOUBLE?) @
+                IF (K-DOUBLE-HI) @
+                ELSE DUP 0< IF -1 ELSE 0 THEN THEN
+                TRUE
+        ELSE
+                DROP FALSE
+        THEN ;
 
 : >NUMBER  ( ud addr len -- ud addr len )
         BEGIN DUP WHILE
@@ -279,6 +303,8 @@ DEFER NUMBER
 
 : >NAME  ( cfa -- nfa )
         DUP NFA-FROM-CFA ?DUP IF NIP EXIT THEN DROP [UNKNOWN] ;
+: >VIEW  ( cfa -- vfa )  >NAME 1+ ;
+: VIEW>  ( vfa -- cfa )  8 + @ ;
 
 \ Kernel FORTH is DOVOC. Order.f patches FORTH's CFA to DODOES
 \ (`' ROOT @ ' FORTH !`) without planting a DOES> body in VIEW.
@@ -290,14 +316,17 @@ DEFER NUMBER
 : .NAME  ( xt -- )
         DUP >NAME DUP [UNKNOWN] = IF DROP H. ELSE .ID DROP THEN ;
 
+\ Fkernel CODE LARGEST. The compared value must stay on the stack:
+\ > consumes it, so DUP it first. Maximum starts at 0, so a negative
+\ cell never wins (same as the original signed JLE against EAX=0).
 VARIABLE BEST-A
 VARIABLE BEST-V
-: LARGEST  ( a n -- a2 n2 )
+: LARGEST  ( a1 n1 -- a2 n2 )
         OVER BEST-A !
-        OVER @ BEST-V !
+        0 BEST-V !
         0 DO
                 DUP I CELLS + DUP @
-                BEST-V @ > IF BEST-V ! BEST-A ! ELSE 2DROP THEN
+                DUP BEST-V @ > IF BEST-V ! BEST-A ! ELSE 2DROP THEN
         LOOP
         DROP BEST-A @ BEST-V @ ;
 
@@ -307,7 +336,6 @@ SP-CLEAR
 
 : VOC-ALSO ;
 
-VARIABLE OP
 : ResetSrcInfo  DROP ;
 80 CONSTANT COLS
 
@@ -321,12 +349,6 @@ VARIABLE OP
 0 CONSTANT DO2VALUE!
 0 CONSTANT DO2VALUE+!
 0 CONSTANT DOCALL
-0 CONSTANT DOOBJ
-0 CONSTANT (IV@)
-0 CONSTANT (IV!)
-0 CONSTANT (IV+!)
-0 CONSTANT M0CFA
-0 CONSTANT M1CFA
 : .M0NAME  DROP ;
 : .M1NAME  DROP ;
 
@@ -344,19 +366,33 @@ VARIABLE OP
 : _UNTIL ;
 : _REPEAT ;
 : _AGAIN ;
-: UNNESTM ;
 : (;CODE) ;
 \ SEE's "douser of" executes DOUSER to push the runtime it compares.
 \ There is no target USER code field. -1 matches no code offset.
 \ 0 would match the cell at image origin and .USER would execute it.
 -1 CONSTANT DOUSER
 
-: _GETXY     0 0 ;
-: _GETCOLROW 80 24 ;
+\ Loader writes the console cursor here on every EMIT. Same cells as
+\ Term.c getxy / getcolrow: x, y, cols, rows.
+232 CONSTANT &CON-X
+236 CONSTANT &CON-Y
+240 CONSTANT &CON-COLS
+244 CONSTANT &CON-ROWS
+
+: _GETXY ( -- x y )
+        &CON-X @ &CON-Y @ ;
+: _GETCOLROW ( -- cols rows )
+        &CON-COLS @ DUP 0= IF DROP 80 THEN
+        &CON-ROWS @ DUP 0= IF DROP 24 THEN ;
 : _GOTOXY    2DROP ;
-: _COL       SPACES ;
+\ Fkernel _COL: space out to column n, capped at the last column.
+: _COL ( n -- )
+        _GETCOLROW DROP 1- MIN
+        _GETXY DROP -
+        DUP 0> IF SPACES ELSE DROP THEN ;
 : _CLS       CR ;
-: _CR        CR ;
+\ Newline without calling CR. Primutil points CR at CRTAB, which calls _CR.
+: _CR        10 EMIT ;
 : _START/STOP ;
 
 DEFER START/STOP  ' _START/STOP IS START/STOP
@@ -379,13 +415,40 @@ CREATE WinConPtr  0 , 0 ,
 : KEY?  FALSE ;
 : MS    DROP ;
 : WAIT  KEY DROP ;
-: #TAB  DROP SPACE ;
-: ?CR   DROP CR ;
+\ Fkernel #TAB: advance to the next multiple of n columns.
+: #TAB ( n1 -- )
+        DUP 0> 0= IF DROP EXIT THEN
+        GETXY DROP OVER / 1+ * COL ;
+\ Term.c qcr: CR when (x + n) >= cols. Kernel has < and 0=, not >=.
+\ DEFER so Primutil's IS ?CR replaces this, instead of patching a colon body.
+: _?CR ( n -- )
+        GETXY DROP + GETCOLROW DROP < 0= IF 10 EMIT THEN ;
+DEFER ?CR
+' _?CR IS ?CR
 : ?LINE DROP ;
 
 CREATE DELAYS  0 W, 1 W, 18 W, 25 W, 40 W, 60 W, 90 W, 120 W, 200 W, 500 W,
 
 : WORD-SPLIT  DUP 65535 AND SWAP 16 RSHIFT ;
+\ Fkernel CODE WORD-JOIN: high in the top 16 bits, low in the bottom 16.
+: WORD-JOIN  ( low high -- n )  16 LSHIFT SWAP 65535 AND OR ;
+\ Fkernel CODE +OV?: true when signed n1+n2 overflows 32 bits.
+: +OV?  ( n1 n2 -- f )
+        2DUP XOR 0< IF 2DROP FALSE EXIT THEN
+        2DUP + >R DROP 0< R@ 0< XOR R> DROP ;
+\ Fkernel CODE LSCAN scans cells, not bytes. A hit leaves adr' on the cell
+\ and len' counting that cell. A miss leaves len' 0.
+: LSCAN  ( adr len long -- adr' len' )
+        >R
+        BEGIN DUP WHILE
+                OVER @ R@ = IF R> DROP EXIT THEN
+                SWAP CELL+ SWAP 1-
+        REPEAT
+        R> DROP ;
+CREATE .SMAX  8 ,
+VARIABLE LOADLINE
+DEFER SAVE-SRC     ' NOOP IS SAVE-SRC
+DEFER ?UNSAVE-SRC  ' NOOP IS ?UNSAVE-SRC
 
 VARIABLE &HINST            0 &HINST !
 VARIABLE &CMDLEN           0 , 0 ,

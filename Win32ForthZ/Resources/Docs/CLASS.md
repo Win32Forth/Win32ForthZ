@@ -13,11 +13,8 @@ Sources in-tree:
 | `Archive/…/Window.f` | `Window` `<SUPER Generic-Window` |
 | `Archive/…/wined.F` | editor subclasses |
 
-tkernel now has `DOES>`, runtime `VOCABULARY` (threads in the PFA),
-`POSTPONE`, `ALLOCATE`, and the search-order words. `Class.fth` still does
-not FLOAD: it needs `((findm))`, `primhash.fth` (`method-hash` `voc-pfa-size`
-`add-hash`), ivar CODE, unnestm / m0cfa, locals, and FIND=msgFind. That
-work is kernel, not GUI.
+`extend-mac.fth` INCLUDEs `primhash.fth`, `Class-mac.fth`, and `Class.fth`.
+`Rectangle TempRect` builds. `GENERIC.F` and the window classes stay out.
 
 ## Two layers
 
@@ -153,8 +150,8 @@ int hView          \ 32-bit host table id, 0 = none
 `PutHandle:`. Draw/key/resize callbacks from Swift do
 `On_Paint: editWindow` (or `WM_PAINT WM: editWindow`).
 
-## Next kernel gaps before Class.fth
+## Limits that remain
 
-`((findm))`, `method-hash` / `voc-pfa-size` (primhash.fth), ivar
-fetch/store CODE, `unnestm`, locals / `LocalAlloc`, FIND = `msgFind`.
-`DOES>`, `VOCABULARY`, `POSTPONE`, and `ALLOCATE` are in tkernel.
+Bit-field ivars need a real `DOES>` (`Compat` `CALL,` is `DROP`). A method
+body that uses `{ }` does not match `UNNESTM`. Object, String, and
+Rectangle do not use `{ }`. `GENERIC.F` is not loaded.

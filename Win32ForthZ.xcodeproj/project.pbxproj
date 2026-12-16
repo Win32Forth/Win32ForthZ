@@ -48,8 +48,13 @@
 		A100010C /* Win32ForthZ.entitlements */ = {isa = PBXFileReference; lastKnownFileType = text.plist.entitlements; path = Win32ForthZ.entitlements; sourceTree = "<group>"; };
 		A100010D /* AutoLoad */ = {isa = PBXFileReference; lastKnownFileType = folder; path = AutoLoad; sourceTree = "<group>"; };
 		A100010E /* Library */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Library; sourceTree = "<group>"; };
-		A100010F /* Docs */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Docs; sourceTree = "<group>"; };
 		A1000110 /* Sources */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Sources; sourceTree = "<group>"; };
+		A1000114 /* ASMARM.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = ASMARM.md; sourceTree = "<group>"; };
+		A1000115 /* CLASS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = CLASS.md; sourceTree = "<group>"; };
+		A1000116 /* META.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = META.md; sourceTree = "<group>"; };
+		A1000117 /* README.txt */ = {isa = PBXFileReference; lastKnownFileType = text; path = README.txt; sourceTree = "<group>"; };
+		A1000118 /* STATUS.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = STATUS.md; sourceTree = "<group>"; };
+		A1000119 /* README.md */ = {isa = PBXFileReference; lastKnownFileType = net.daringfireball.markdown; path = README.md; sourceTree = "<group>"; };
 		A1000111 /* tkernel_load.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = tkernel_load.c; sourceTree = "<group>"; };
 		A1000112 /* tkernel_enter.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = tkernel_enter.s; sourceTree = "<group>"; };
 		A1000113 /* tkernel.fth */ = {isa = PBXFileReference; lastKnownFileType = text; path = tkernel.fth; sourceTree = "<group>"; };
@@ -69,6 +74,7 @@
 		A1000300 /* main */ = {
 			isa = PBXGroup;
 			children = (
+				A1000119 /* README.md */,
 				A1000301 /* Win32ForthZ */,
 				A1000305 /* Products */,
 			);
@@ -134,10 +140,22 @@
 			children = (
 				A100010D /* AutoLoad */,
 				A100010E /* Library */,
-				A100010F /* Docs */,
+				A1000307 /* Docs */,
 				A1000110 /* Sources */,
 			);
 			path = Resources;
+			sourceTree = "<group>";
+		};
+		A1000307 /* Docs */ = {
+			isa = PBXGroup;
+			children = (
+				A1000114 /* ASMARM.md */,
+				A1000115 /* CLASS.md */,
+				A1000116 /* META.md */,
+				A1000117 /* README.txt */,
+				A1000118 /* STATUS.md */,
+			);
+			path = Docs;
 			sourceTree = "<group>";
 		};
 /* End PBXGroup section */
@@ -430,7 +448,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = X5YCJL3LJ8;
 				ENABLE_APP_SANDBOX = NO;
@@ -445,7 +463,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.5.1;
+				MARKETING_VERSION = 0.6.0;
 				OTHER_ASFLAGS = "-I$(SRCROOT)/Win32ForthZ/Kernel";
 				OTHER_CFLAGS = "-I$(SRCROOT)/Win32ForthZ/Kernel";
 				PRODUCT_BUNDLE_IDENTIFIER = com.win32forth.Win32ForthZ;
@@ -465,7 +483,7 @@
 				"CODE_SIGN_IDENTITY[sdk=macosx*]" = "Apple Development";
 				CODE_SIGN_STYLE = Automatic;
 				COMBINE_HIDPI_IMAGES = YES;
-				CURRENT_PROJECT_VERSION = 3;
+				CURRENT_PROJECT_VERSION = 4;
 				DEAD_CODE_STRIPPING = YES;
 				DEVELOPMENT_TEAM = X5YCJL3LJ8;
 				ENABLE_APP_SANDBOX = NO;
@@ -480,7 +498,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MACOSX_DEPLOYMENT_TARGET = 14.0;
-				MARKETING_VERSION = 0.5.1;
+				MARKETING_VERSION = 0.6.0;
 				OTHER_ASFLAGS = "-I$(SRCROOT)/Win32ForthZ/Kernel";
 				OTHER_CFLAGS = "-I$(SRCROOT)/Win32ForthZ/Kernel";
 				PRODUCT_BUNDLE_IDENTIFIER = com.win32forth.Win32ForthZ;

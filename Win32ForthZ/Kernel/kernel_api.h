@@ -21,6 +21,8 @@ int kernel_eval(const char *line, size_t n);
 int kernel_data_depth(void);
 
 void kernel_set_emit(void (*fn)(int c));
+/* Character cells of the console WORDS wraps to. 0 leaves that axis unchanged. */
+void kernel_set_console_size(int cols, int rows);
 void kernel_set_key(int (*fn)(void));
 void kernel_set_key_q(int (*fn)(void));
 

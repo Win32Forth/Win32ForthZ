@@ -27,6 +27,9 @@ private func kernel_data_depth() -> Int32
 @_silgen_name("kernel_set_emit")
 private func kernel_set_emit(_ fn: (@convention(c) (Int32) -> Void)?)
 
+@_silgen_name("kernel_set_console_size")
+private func kernel_set_console_size(_ cols: Int32, _ rows: Int32)
+
 @_silgen_name("kernel_set_key")
 private func kernel_set_key(_ fn: (@convention(c) () -> Int32)?)
 
@@ -52,6 +55,11 @@ final class KernelBridge {
 
     var dataStackDepth: Int {
         Int(kernel_data_depth())
+    }
+
+    /// Columns and rows WORDS uses when it wraps. Call before each eval.
+    func noteConsoleSize(cols: Int, rows: Int) {
+        kernel_set_console_size(Int32(max(cols, 1)), Int32(max(rows, 1)))
     }
 
     var isEvaluating: Bool { evaluating }

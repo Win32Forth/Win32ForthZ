@@ -1,7 +1,9 @@
 # Win32ForthZ development status
 
-**Current:** **0.5.1** (build **3**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, a circular kernel build, and `APPSAVE`. `make test-circle` checks that three successive images match.  
-**Last updated:** 2026-12-15
+**Current:** **0.6.0** (build **4**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, a circular kernel build, `APPSAVE`, original `WORDS`, classes, and `ENVIRONMENT?`. `make test-circle` checks that three successive images match.  
+**Last updated:** 2026-12-16
+
+This file is `Win32ForthZ/Resources/Docs/STATUS.md`. In the Xcode project navigator it is **Win32ForthZ → Resources → Docs → STATUS.md**. `README.md` is the first item in the project navigator.
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002). Cells are 32-bit inside a 64-bit ARM64 host. The Windows port is a separate project, **Win32ForthWin**. The Mac kernel now rebuilds itself.
 
@@ -9,10 +11,40 @@ Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Wi
 **Console header stamp** (`App/ConsoleView.swift` `banner`):
 
 ```text
-=== Win32ForthZ 0.5.1 === Dec 15, 2026 10:43 PM ===
+=== Win32ForthZ 0.6.0 === Dec 16, 2026 11:17 AM ===
 ```
 
 ---
+
+## v0.6.0 — WORDS, classes, and ENVIRONMENT
+
+**Version strings:** marketing **0.6.0**, build **4**. Bundle `com.win32forth.Win32ForthZ`, team `X5YCJL3LJ8`.
+
+**Release:** none. No DMG and no GitHub release for this checkpoint. The published disk image is still `Win32ForthZ-0.5.1.dmg`.
+
+Startup still INCLUDEs `extend-mac.fth`. That file now also loads untrimmed `WORDS.F`, `Class-mac.fth`, `Class.fth`, and `ENVIRON.F`. `FLOAT.F` stays out (`code >fregs` is x86 FPU: `fwait`, `frstor`, `fstcw`). The library still compiles at COLD. It is not stored in the kernel image. Command-B copies `tkernel.img` (24540 dictionary bytes, 8372 heads, entry 24472).
+
+### WORDS
+
+`WORDS.F` is unchanged. Each name is typed, padded with `#TAB` to the next multiple of 20 columns, then one space, then `?CR` of 20. The line breaks when the next field would pass the console width. Bare `WORDS` lists CONTEXT. The footer counts every vocabulary, and `(words)` skips classes. `WORDS AUTOLOAD` prints the one match. Depth is 0. `CONSTANTS` prints `WINCON.DLL missing`.
+
+The loader writes the console cursor on every `EMIT`: `0xE8` x, `0xEC` y, `0xF0` cols, `0xF4` rows. A line feed sets x to 0. A pipe stays at 80 columns. The Swift console measures the text view on Return and calls `kernel_set_console_size`. `?CR` is a `DEFER`, so Primutil's `IS` replaces it instead of leaving a second `CR` in a colon body. `_?CR` is `(x + n) >= cols`, written with `<` and `0=` because the kernel has no `>=`.
+
+`LARGEST` matches Fkernel. The running maximum starts at 0, and the cell value is duplicated before `>`.
+
+### Classes
+
+Target class runtimes are in `tkernel.fth`: `DOOBJ`, `DOCLASS`, `DO|CLASS`, the ivar fetch and store words, `M0CFA`, `M1CFA`, `UNNESTM`, and `@(IP)`. `M1CFA` adds the inline offset to `OP` and does not pop TOS. `@(IP)` reads the colon caller's next cell. Compat does not redefine `@(IP)`.
+
+`Class-mac.fth` is the Mac bodies (`METHOD-HASH`, `((FINDM))`, `DOES>`, `TO`, `FIND-XT`). `Class.fth` is the portable class language. `Rectangle TempRect` builds at 0 0 0 0. `10 20 30 40 SetRect: TempRect` stores 10 20 30 40. Bit-field ivars still need a real `DOES>` because Compat `CALL,` is `DROP`. A method body that uses `{ }` does not match `UNNESTM`. Object, String, and Rectangle do not use `{ }`. `GENERIC.F` and the window classes stay out. Doc: [`CLASS.md`](CLASS.md).
+
+`FIND` stays the kernel search while `FIND-XT` is 0. Class-mac stores `msgFind` in that cell. `/STRING` clamps a positive count that runs past the end. When `PARSE` does not find the delimiter, `>IN` stops at the end of `SOURCE`.
+
+Compat `2@` is Win32Forth order: the low cell is on top. The library `NUMBER?` returns a double, matching Fkernel.
+
+### ENVIRONMENT
+
+`S" MAX-N" ENVIRONMENT?` returns true and 2147483647. `S" MAX-D" ENVIRONMENT?` returns the double `0x7FFFFFFF.FFFFFFFF`.
 
 ## v0.5.1 — Save a double-clickable application
 
@@ -136,12 +168,22 @@ COLD and the Swift console interpret that file. The working directory must be th
 - **Tick.** Kernel `'` returned 0 on a miss, so `SEE` decompiled address 0 and hit that USER arm. Compat `'` (loaded before `SEE.F`) is `DEFINED 0=`, and on a miss it prints the name, `is undefined`, and `ABORT`.
 - **HIDDEN.** `.definition-class` is `INTERNAL`. From FORTH, `see .definition-class` prints `.DEFINITION-CLASS is undefined`. `hidden` then `see .definition-class` prints the colon body; `forth` restores the search order.
 - Checked at depth 0: `see words` (shows `." Displayed "` and `." words"`), `see see`, `see (see)` (`DEFER (SEE) IS` then `: ((SEE)) …`), `see dup` (`DUP IS CODE`), `see base`, `see type`.
-- **WORDS.** Temporary `WORDS` in `extend-mac.fth` takes an optional name (`W-CNT`, `(WLIST)`). Original `WORDS.F` stays in the tree untrimmed and is not included: compiling `: WORDS` aborts with `CONTEXT is undefined` after the inner `ELSE`. Locals and `DO` are not the cause. `ENVIRON.F` is not included (SIGSEGV when `INCLUDE` returns).
+- **WORDS, ENVIRONMENT, and classes.** See v0.6.0.
 
 ### Not yet
 
-- Win32Forth editor (WinEd/WinView). Generic OOP is in `Library/Class.fth` + `primhash.fth`. tkernel now has `DOES>`, `VOCABULARY`, `POSTPONE`, `ALLOCATE`, and locals. Class.fth still needs `((findm))`, primhash load, ivar CODE, unnestm, and FIND=msgFind. `GENERIC.F` / `wined.F` are Win32 HWND wrappers. A Mac `Generic-Window` can use a 32-bit NSView table id and keep Forth class/lifecycle methods; `Call`/GDI/controls/dialogs stay on Win32ForthWin. Doc: `Resources/Docs/CLASS.md`.
-- `WORDS.F` (`CONTEXT is undefined` while compiling `: WORDS`). `ENVIRON.F` SIGSEGV at `INCLUDE` return. SEE still shows `CASE`/`OF` as `IF`/`ELSE` (Compat `OF` compiles `OVER = ?BRANCH`, not `_OF`). Strip remaining `w32z_img` loader debug prints.
+- **Next library, same words as Win32Forth.** Keep the original names and stack effects. INCLUDE an original file when it is high-level Forth. Do not INCLUDE a file whose bodies are Win32 `Call`. Leave those originals untrimmed in the archive, and provide the same words on the Mac host.
+  - `DIR` is `ANSFILE.F` (`dir ( -<name>- )`, default mask `*.*`). The file is Win32 `CreateFile` / `FindFirstFile`. It does not FLOAD on ARM64. The Mac `DIR` keeps that stack picture.
+  - `CHDIR` and synonym `CD` are `REGISTRY.F` (`current-dir$`, `$current-dir!`, then `GetCurrentDirectory` / `SetCurrentDirectory`). The rest of that file is the registry. Do not FLOAD it. The Mac `CHDIR` keeps `( -<optional_new_directory>- )` and prints `Current directory:`.
+  - Typed `FLOAD` is already `: FLOAD INCLUDE ;` in tkernel. Original `Fkernel.f` `FLOAD` is `BL WORD COUNT INCLUDED`, and `DEFEXT$` is `F`. The host opener tries the name as given, then `.f`, then `.F`, when the last path component has no dot. `FLOAD Win32ForthZ/Resources/Library/Version` opens `Version.f`. `"OPEN` / `n"open` in `Utils.f` add the Forth path search. That path search is not on the Mac yet.
+  - `DBGSRC1.F`, `Debug.f`, and `KEYBOARD.F` are included from `extend-mac.fth` unchanged. `LINEEDIT.F` is not: the console is Swift, so the Forth line editor stays in the archive.
+  - `Debug.f` `colon?` compares a code field with `['] HEX @`. `code?` is `DUP @ SWAP CELL+ =`, which is true only when machine code sits in the parameter field. ARM64 code fields hold an offset from the code origin, so `code?` does not see CODE words as code. The file still loads. Fkernel names the debugger ticks (`'EXIT`, `EXITP`, `_EXIT`, `EXITM`, `&LOCAL`, `+OV?`) are supplied in `extend-mac.fth` / `Compat.fth` under those same names.
+  - `Utils.f` starts with `conHndl call HideCaret`. The portable words after that (`,$` `.$` `.loaded` `NEEDS` `WHERE` `LOCATE` `VIEW` `ANEW` `RANDOM` `MS`) never compile unless the Win32 calls compile. Do not edit `Utils.f`. Bring those words across under the same names.
+  - Disassembler: `DIS486.F` decodes 80386 bytes. Do not load it into the ARM64 kernel. An ARM64 disassembler uses the same outer words (`vocabulary disassembler`, `show-name`, the string buffer) and decodes ARM64. SEE then shows CODE words in that syntax.
+  - OOP: `Class.fth` (the portable `Class.f`) loads. `GENERIC.F` and the window classes stay out. Doc: `CLASS.md`.
+- Win32Forth editor (WinEd/WinView). `GENERIC.F` / `wined.F` are Win32 HWND wrappers. A Mac `Generic-Window` can use a 32-bit NSView table id and keep Forth class/lifecycle methods; `Call`/GDI/controls/dialogs stay on Win32ForthWin. Doc: `Resources/Docs/CLASS.md`.
+- `FLOAT.F` is in the tree and is not included (x86 FPU). SEE still shows `CASE`/`OF` as `IF`/`ELSE` (Compat `OF` compiles `OVER = ?BRANCH`, not `_OF`). Strip remaining `w32z_img` loader debug prints.
+- Of the 54 files `EXTEND.F` loads, 22 run from `extend-mac.fth`: Version, Primutil, Nforget, Pointer, DBGSRC1, Dthread, Order, Module, Ctype, Interpif, Transit, Fcases, Assert, Primhash, SEE, Debug, Build, Later, Keyboard, Words, Class, Environ. `START-STOP.F` also loads; it is not in that list of 54. `Class-mac.fth` is the Mac bodies for `Class.fth`. `FLOAT.F` does not load. The rest are not loaded: `LINEEDIT.F` (Swift console), `ANSFILE.F`, `Utils.f`, `DBGSRC2.F` (needs the file words), registry and file mapping, the x86 assembler and disassembler, and the Win32 window classes. `Fkernel.f` and `wined.F` are not loaded. The archive also holds demos and help that `EXTEND.F` never loads. `BLOCK.F`, `Hyper.f`, and `dfc.F` have no Win32 `Call`, and they need `OPEN-FILE` / `READ-FILE` before they can FLOAD.
 - Win32ForthWin (Windows ARM64 32-bit Forth), then x86 via the EditForthWin ARM→x86 translator. Do not start Win32ForthWin until the Mac kernel meta-compiles.
 
 ### Build
@@ -165,4 +207,4 @@ xcodebuild -project Win32ForthZ.xcodeproj -scheme Win32ForthZ -configuration Deb
 open DerivedData/Build/Products/Debug/Win32ForthZ.app
 ```
 
-ANS Forth only as far as original Win32Forth already was. Next: WORDS.F (`CONTEXT` while compiling `: WORDS`) and ENVIRON.F, then a Mac editor host.
+ANS Forth only as far as original Win32Forth already was. Next: the same Win32Forth words on ARM64 (`CHDIR`/`CD`, `DIR`, then the portable part of `Utils.f`), then an ARM64 disassembler. `LINEEDIT.F` and `FLOAT.F` stay out. Win32 `Call` files and the x86 assembler stay in the archive.

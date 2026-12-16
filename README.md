@@ -2,7 +2,7 @@
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002).
 
-**Current:** 0.5.1 (build 3) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel. The running kernel writes the next kernel image (`make test-circle`). Startup AUTOLOAD INCLUDEs the portable Library (`SEE`, temporary `WORDS`, locals). `APPSAVE` writes that dictionary into a double-clickable `.app`. `make test-img` prints `5`. See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
+**Current:** 0.6.0 (build 4) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel. The running kernel writes the next kernel image (`make test-circle`). Startup AUTOLOAD INCLUDEs the portable Library (`SEE`, `Debug.f`, `KEYBOARD.F`, original `WORDS.F`, `Class.fth`, `ENVIRON.F`, locals). `WORDS` uses the original 20-column stops and wraps to the console width. `FLOAT.F` stays out (x86 FPU). `APPSAVE` writes that dictionary into a double-clickable `.app`. `make test-img` prints `5`. See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md). In Xcode that file is **Win32ForthZ → Resources → Docs → STATUS.md**, and this README is the first item in the project navigator. `FLOAD` with no extension tries `.f` and then `.F`.
 
 Cells are 32-bit. Forth addresses are offsets from the image origin, matching classic Win32Forth EDI-relative addressing. The host process is 64-bit ARM64; Apple Silicon has no 32-bit processes.
 
@@ -68,7 +68,7 @@ The saved dictionary is whatever is compiled at that moment: kernel, library, an
 
 That `AUTOLOAD` stays in the console where you typed it. Quit Win32ForthZ and run it again when you want the development AutoLoad back. The kernel image on disk stays kernel-only.
 
-`APPSAVE` copies the running Win32ForthZ app, so the result is Apple Silicon and macOS 14 or later. Saved from the Xcode app, it carries that app's signature. The GitHub release of Win32ForthZ itself is `Win32ForthZ-0.5.1.dmg`: open it and drag `Win32ForthZ.app` onto the Applications folder.
+`APPSAVE` copies the running Win32ForthZ app, so the result is Apple Silicon and macOS 14 or later. Saved from the Xcode app, it carries that app's signature. The GitHub release of Win32ForthZ itself is still `Win32ForthZ-0.5.1.dmg`: open it and drag `Win32ForthZ.app` onto the Applications folder. This 0.6.0 checkpoint has no new disk image.
 
 ## Kernel notes
 
@@ -98,8 +98,8 @@ make build/w32z_img
 ./build/w32z_img ./build/tkernel.img
 ```
 
-COLD prints `Win32ForthZ tkernel`. `2 3 + .` prints `5`. `HERE .` prints HERE. `ANSWER .` prints `42`. The loaded image defines words (`:` `;` `VALUE` `DEFER` `CATCH` `DOES>` `VOCABULARY` `POSTPONE`), compiles `IF`/`THEN`/`DO`/`LOOP`, and `INCLUDE`/`FLOAD`s source (`make test-inc`, `make test-does`). `BYE` exits 0. Generic OOP is in `Resources/Library/Class.fth` (does not FLOAD yet). See [`Win32ForthZ/Resources/Docs/CLASS.md`](Win32ForthZ/Resources/Docs/CLASS.md).
+COLD prints `Win32ForthZ tkernel` and loads the library (`extend-mac loaded`). `2 3 + .` prints `5`. `HERE .` prints HERE. `ANSWER .` prints `42`. The loaded image defines words (`:` `;` `VALUE` `DEFER` `CATCH` `DOES>` `VOCABULARY` `POSTPONE`), compiles `IF`/`THEN`/`DO`/`LOOP`, and `INCLUDE`/`FLOAD`s source (`make test-inc`, `make test-does`). `BYE` exits 0. Startup also loads `WORDS.F`, `Class.fth` (`Rectangle`), and `ENVIRON.F` (`ENVIRONMENT?`). `FLOAT.F` stays out (x86 FPU). See [`Win32ForthZ/Resources/Docs/CLASS.md`](Win32ForthZ/Resources/Docs/CLASS.md).
 
 ## Next
 
-The Mac kernel rebuilds itself (`make test-circle`). Next: a Mac editor host (WinEd.F is Win32 and is not FLOADed). **Win32ForthWin** stays a separate project.
+The Mac kernel rebuilds itself (`make test-circle`). Next: Mac `CHDIR` / `CD` and `DIR` with the original stack effects, then the portable part of `Utils.f`, then an ARM64 disassembler. WinEd stays out until that host exists. **Win32ForthWin** stays a separate project.
