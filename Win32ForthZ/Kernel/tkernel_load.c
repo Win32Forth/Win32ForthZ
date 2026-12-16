@@ -36,6 +36,7 @@
 #define HOST_KEYQ       0x90
 #define HOST_RETC       0x98
 #define HOST_INCLUDED   0xA0
+#define HOST_SAVE2      0xA8
 #define HOST_REFILL     0xB0
 #define HOST_CLOSE      0xB8
 #define V_WARM          0xC8
@@ -50,7 +51,9 @@
 #define TIB_SIZE        1024
 #define SCRATCH         0x800
 #define MAX_INC         8
-#define MAP_SIZE        (1024u * 1024u)
+/* App + heads + heap buffers must sit below the stacks. Original Meta.f
+ * uses a 768KB separation and a 400KB system area. */
+#define MAP_SIZE        (4u * 1024u * 1024u)
 
 extern int w32z_img_enter(void *rw, void *rx, uint32_t entry_cfa);
 extern uint64_t w32z_enter_dbg[5];
@@ -268,6 +271,7 @@ static void plant_hosts(uint8_t *rw) {
     *(void **)(rw + HOST_INCLUDED) = (void *)(uintptr_t)img_open_inc;
     *(void **)(rw + HOST_REFILL)   = (void *)(uintptr_t)img_refill;
     *(void **)(rw + HOST_CLOSE)    = (void *)(uintptr_t)img_close_inc;
+    *(void **)(rw + HOST_SAVE2)    = (void *)(uintptr_t)w32z_host_save2;
     *(uint32_t *)(rw + V_SP0)  = (uint32_t)(MAP_SIZE - 0x2000);
     *(uint32_t *)(rw + V_RP0)  = (uint32_t)(MAP_SIZE - 0x1000);
 }
@@ -306,9 +310,15 @@ static int boot_bytes(uint8_t *file, long flen, int verbose) {
         fprintf(stderr, "w32z_img: ENTRY is 0\n");
         return -1;
     }
-    if (ssep + sactual + 0x3000 > MAP_SIZE) {
-        fprintf(stderr, "w32z_img: image does not fit MAP_SIZE\n");
-        return -1;
+    {
+        /* Boot cells are the first bytes of the app image. Heap starts
+         * at ssep+sysize; two 64KB meta buffers and the stacks need room above it. */
+        uint32_t sysize = *(uint32_t *)(file + 16);
+        if (sysize < sactual) sysize = sactual;
+        if ((uint64_t)ssep + sysize + 128u * 1024u + 0x3000 > MAP_SIZE) {
+            fprintf(stderr, "w32z_img: image does not fit MAP_SIZE\n");
+            return -1;
+        }
     }
 
     rw = map_rw(MAP_SIZE);
@@ -476,8 +486,23 @@ int w32z_host_refill(void) { return img_refill(); }
 int w32z_host_included(const char *path) { return img_open_inc(path); }
 int w32z_host_save2(uint32_t haddr, uint32_t hlen,
                     uint32_t daddr, uint32_t dlen, const char *path) {
-    (void)haddr; (void)hlen; (void)daddr; (void)dlen; (void)path;
-    return -1;
+    FILE *fp;
+
+    if (!g_rw || !path || !path[0]) return -1;
+    if ((uint64_t)daddr + dlen > MAP_SIZE) return -1;
+    if ((uint64_t)haddr + hlen > MAP_SIZE) return -1;
+    fp = fopen(path, "wb");
+    if (!fp) return -1;
+    if (dlen && fwrite(g_rw + daddr, 1, dlen, fp) != dlen) {
+        fclose(fp);
+        return -1;
+    }
+    if (hlen && fwrite(g_rw + haddr, 1, hlen, fp) != hlen) {
+        fclose(fp);
+        return -1;
+    }
+    if (fclose(fp) != 0) return -1;
+    return 0;
 }
 
 #ifdef W32Z_IMG_MAIN

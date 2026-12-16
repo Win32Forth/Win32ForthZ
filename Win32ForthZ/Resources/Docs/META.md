@@ -62,21 +62,48 @@ FORTH-WORDLIST.
 
 ## Dual image
 
-`IMAGE` / `HIMAGE` are 64 KB host buffers. Target DP is `DP-T` (APP) and
-`DP-H` (heads, origin + `SSEPARATION`).
+`IMAGE` / `HIMAGE` are 64 KB buffers (`/IMAGE`), taken with `ALLOCATE`.
+The host allots that from its dictionary; the loaded kernel bumps `HEAP-PTR`.
+Either way the address is an offset `SAVE2` can write. Target DP is `DP-T`
+(APP) and `DP-H` (heads, origin + `SSEPARATION`).
+
+The file holds `AACTUAL` + `SACTUAL` only (about 22372 + 7760). Room in the
+loaded image is the original Meta.f split: `SSEPARATION` 768 KB, `APPSIZE`
+700 KB, `SYSSIZE` 400 KB. AutoLoad, the assembler, and `meta.fth` compile
+into that gap. `HEAP-PTR` starts at `SSEPARATION + SYSSIZE`. The loader map
+is 4 MB, with stacks at the top.
 
 | Word | Effect |
 |---|---|
-| `THERE` | `taddr ORIGIN - IMAGE +` — host address of a target APP cell |
-| `ADDR-H` | host address of a target header cell |
+| `THERE` | `taddr ORIGIN - IMAGE +` — address of a target APP cell |
+| `ADDR-H` | address of a target header cell |
 | `C,-T` `,-T` `S,-T` | store into APP |
 | `C,-H` `,-H` `S,-H` | store into heads |
-| `DUAL-SAVE` | `Haddr Hlen Daddr Dlen` then `BL WORD` filename; calls host `SAVE2` |
+| `DUAL-SAVE` | `Haddr Hlen Daddr Dlen`, then the filename. `SAVE2` |
+| `META-OUT` | `( a u -- )` copy a filename; `DUAL-SAVE` uses it instead of the source name |
 
-`SAVE2` writes dictionary bytes then header bytes through `w32z_host_save2`.
-The path is copied onto the CPU stack. Image offset `SCRATCH` (0x800) is the
+`SAVE2` is `( haddr hlen daddr dlen addr u -- ior )`. It writes dictionary
+bytes then header bytes through `w32z_host_save2`. The loaded image plants
+that pointer at origin `0xA8`. The path is copied onto the CPU stack
+(259 bytes, null in a 272-byte buffer). Image offset `SCRATCH` (0x800) is the
 outer interpreter’s one-cell RETC buffer; a path copy there used to smash
 that cell and NEXT into the filename.
+
+## Circular build
+
+`build/w32z` (`forth.s`) is only the bootstrap. `make test-meta` runs
+`meta-run.fth` and writes `build/tkernel.img` (image A).
+
+`Kernel/meta-self.fth` is for a booted image, after AutoLoad: assembler,
+metacompiler, `META-OUT` of `build/tkernel-next.img`, then `tkernel.fth`.
+Image A writes B, and B writes C. `make test-circle` checks that B and C
+are the same file and that C prints `5` for `2 3 + .`. A matches B as well.
+
+`build/` is gitignored, so a fresh tree still starts from `forth.s`.
+The library is not baked into the image. The next COLD compiles it from source.
+
+Target `>WORDLIST` is `>BODY 2 CELLS +` (the thread table). That matches
+kernel `VOCABULARY` and Order.f. Host `>WORDLIST` stays `>BODY @`.
 
 `S,-T` / `S,-H` use `BEGIN DUP WHILE` (this kernel’s `0 0 DO` does not run
 zero times).
@@ -123,6 +150,7 @@ Already on the Mac kernel before `meta.fth` loads:
 - `DOES>` (VALUE, VOCABULARY, TARGET `DOES>`)
 - `INCLUDED` / `REFILL` / `(INCLUDED)`
 - `SAVE2`
+- `ALLOCATE` (host allots from HERE; the target bumps `HEAP-PTR`)
 - `POSTPONE` / `SLITERAL`
 - `VOCABULARY` / `WORDLIST` / `SET-ORDER`
 - Compiling `."` / `S"`

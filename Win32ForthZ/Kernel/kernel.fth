@@ -4,7 +4,7 @@
 \
 \ Host additions for the assembler / Meta.f: ALIGN, tick, ['] [CHAR],
 \ interpret-only ."  (PARSE TYPE), WORDLIST and search-order words,
-\ DOES>, POSTPONE, VOCABULARY, INCLUDED, VALUE, SLITERAL.
+\ DOES>, POSTPONE, VOCABULARY, INCLUDED, VALUE, SLITERAL, ALLOCATE.
 \ FIND walks CONTEXT; numbers accept a $ hex prefix (see forth.s).
 
 32 CONSTANT BL
@@ -49,6 +49,8 @@ HEX 200 CONSTANT POCKET DECIMAL
 : HAVE  BL WORD FIND NIP 0<> ;
 : ABORT  0 STATE ! ;
 : ERASE  0 FILL ;
+\ Dictionary offset, so host SAVE2 can fwrite the meta buffers.
+: ALLOCATE  ( n -- addr ior )  ALIGN HERE SWAP ALLOT 0 ;
 : NUMBER?  (NUMBER) ;
 
 : ?UPPERCASE  ( addr -- addr )

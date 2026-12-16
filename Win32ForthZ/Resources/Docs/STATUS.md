@@ -1,18 +1,37 @@
 # Win32ForthZ development status
 
-**Current:** **0.1.0** (build **1**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, and a startup Library (`SEE`, temporary `WORDS`, locals). `make test-lib` INCLUDEs `extend-mac.fth`.  
+**Current:** **0.5.0** (build **2**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, and a circular kernel build. `make test-circle` checks that three successive images match.  
 **Last updated:** 2026-12-15
 
-Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002). Cells are 32-bit inside a 64-bit ARM64 host. The Windows port is a separate project, **Win32ForthWin**, and does not start until this Mac kernel and its meta-compiler exist.
+Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002). Cells are 32-bit inside a 64-bit ARM64 host. The Windows port is a separate project, **Win32ForthWin**. The Mac kernel now rebuilds itself.
 
 **GitHub:** https://github.com/Win32Forth/Win32ForthZ  
 **Console header stamp** (`App/ConsoleView.swift` `banner`):
 
 ```text
-=== Win32ForthZ 0.1.0 === Dec 14, 2026 10:42 AM ===
+=== Win32ForthZ 0.5.0 === Dec 15, 2026 9:56 PM ===
 ```
 
 ---
+
+## v0.5.0 — Circular kernel build
+
+**Version strings:** marketing **0.5.0**, build **2**. Bundle `com.win32forth.Win32ForthZ`, team `X5YCJL3LJ8`.
+
+**Release:** none. No DMG and no GitHub release for this checkpoint.
+
+The image you are running can write the next kernel image. `forth.s` (`build/w32z`) is only the bootstrap: `make test-meta` writes image A, `build/tkernel.img`. A booted image then writes B, and B writes C. A, B, and C are the same file (22372 bytes of dictionary + 7760 bytes of heads). The library is still compiled from source at COLD. It is not stored in the image.
+
+- Target `CODE SAVE2` uses the host stack picture `( haddr hlen daddr dlen addr u -- ior )`. The loader plants `w32z_host_save2` at origin `0xA8` and writes dictionary bytes, then heads, from the RW map.
+- Loaded-image room matches original Meta.f: `SSEPARATION` 768 KB, `APPSIZE` 700 KB, `SYSSIZE` 400 KB. `HEAP-PTR` starts at `SSEPARATION + SYSSIZE`. The loader map is 4 MB. `IMAGE` and `HIMAGE` stay 64 KB, taken with `ALLOCATE` (the host allots from HERE; the target bumps the heap).
+- `META-OUT ( a u -- )` copies an output name. `DUAL-SAVE` still parses the filename in `tkernel.fth`, so a normal meta run writes `build/tkernel.img`. A self-host sets `META-OUT` first and writes `build/tkernel-next.img`.
+- Target `>WORDLIST` is `>BODY 2 CELLS +`, the thread table shared by kernel `VOCABULARY` and Order.f. Host `>WORDLIST` stays `>BODY @`.
+- `SYS-ORIGIN`, `&APP-SIZE`, `&SYS-SIZE`, and `&SYS-SEPARATION` read boot cells 24, 8, 16, and 24.
+- `Kernel/meta-self.fth` loads the assembler and the metacompiler, sets `META-OUT`, and includes `tkernel.fth`. `make test-circle` runs that on A and again on B, then checks `2 3 + .` prints `5`.
+- In the console, after `extend-mac loaded`, the same steps are `INCLUDE` of `asmarm.fth`, `INCLUDE` of `meta.fth`, `S" build/tkernel-next.img" META-OUT`, and `INCLUDE` of `tkernel.fth`. Copy that file onto `build/tkernel.img` and run the app again to repeat the circle. From Terminal, `make test-circle` does the whole loop.
+- `make test-does` and `make test-locals` still report `fails 0`.
+
+Detail: [`META.md`](META.md).
 
 ## v0.1.0 — Mac ARM64 kernel and Swift console
 
@@ -57,17 +76,18 @@ Host kernel now has `DOES>`, compiling `."` / `S"`, `POSTPONE` / `SLITERAL`, `IN
 
 - `Kernel/meta.fth` — slim Meta.f: vocs META/TARGET/TRANSITION/FORWARD, IMAGE/HIMAGE, HEADER, CODE, `:`, DUAL-SAVE. Target NEXT uses `X25`. META `:` is last so host `:` stays visible for `.UNRESOLVED`.
 - `Kernel/tkernel.fth` — ARM64 target kernel: runtime, CODE primitives, colon `WORD` `FIND` `NUMBER?` `INTERPRET` `QUIT` `COLD`, defining words `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT` `[` `]` `LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS`, `EMIT`/`TYPE`/`ACCEPT`/`.`. `' (S") RESOLVES <(S")>` and `' (.") RESOLVES <(.")>`. `(.")` is `R> COUNT … TYPE` (it must not use `(S")`, which walks X19). Original `Fkernel.f` is x86 and is not loaded.
-- `make test-meta` writes `build/tkernel.img` (~15580 APP + ~5760 heads). `.UNRESOLVED` prints `No words Unresolved`.
+- `make test-meta` writes `build/tkernel.img` (22372 APP + 7760 heads). `.UNRESOLVED` prints `No words Unresolved`.
 - Dual-map loader `build/w32z_img` (`tkernel_load.c` + `tkernel_enter.s`): RW dictionary (x25) plus RX alias (x27) via `mach_vm_remap`, codesigned with `tools/w32z_img.entitlements`. Heads are copied to origin+`SSEPARATION`. `make test-img` runs `printf '2 3 + .\nBYE\n' | build/w32z_img build/tkernel.img` and prints `5`, then exits 0 on `BYE` / EOF.
 - Interactive: `./build/w32z_img ./build/tkernel.img`. COLD prints `Win32ForthZ tkernel`. `3 .` prints `3`; `HERE .` prints HERE; `here .` is uppercased; `ANSWER .` prints `42` (`42 CONSTANT ANSWER` at the end of tkernel).
 - Target `#HASH` uses unsigned `U/` so it matches host `udiv` (needed for names whose hash has the high bit set, including `ANSWER`). `?UPPERCASE` stores through the character address. FIND miss is `str 0`; INTERPRET keeps the counted string for `NUMBER?` and for `name ?`.
 - Target `HEADER` `:` `;` `CREATE` `VARIABLE` `CONSTANT` `[` `]` `LITERAL` `SMUDGE` `HIDE` `REVEAL` `WORDS` in the loaded image. Colon CFAs plant `DOCOL`; `;` inlines `0 STATE !` (TRANSITION `[` would exit the meta compiler). `:` SMUDGEs LAST (unlink via `LAST-LINK`); `;` REVEALs. `LITERAL` is IMMEDIATE `(LIT) COMPILE, ,`. `WORDS` walks `CONTEXT @` threads with wrap at 64. `make test-img` prints `5`. Checked: `: H [ 4 5 + ] LITERAL ; H .` → 9, `SMUDGE` hides LAST from FIND/WORDS, `REVEAL` restores, `: BAR 5 ; : BAR BAR 1+ ; BAR .` → 6, `: ZZZ ZZZ ;` → `ZZZ ?`.
 - Target `CATCH` `THROW` `ABORT` (`SP@` `SP!` `RP@` `RP!` `HANDLER`). QUIT CATCHes INTERPRET. `DEFER`/`IS` via `DODEFER`; `VALUE`/`TO` share DOCON + `>BODY !`. `'` `[']` `CHAR` `[CHAR]` `RECURSE` `DEPTH`. Target IMMEDIATE `IF` `THEN` `ELSE` `BEGIN` `UNTIL` `AGAIN` `WHILE` `REPEAT` `DO` `LOOP` so loaded colon defs can branch. Checked: `' T CATCH` of `7 THROW` → 7; `9 TO N`; `' P IS D`; `: FACT … RECURSE ; 5 FACT .` → 120; `: SUM 0 5 0 DO I + LOOP ;` → 10.
 - Target `INCLUDED` `INCLUDE` `FLOAD` `REFILL`. C in `tkernel_load.c` opens/refills/closes a nested `FILE*` stack and saves TIB/`SOURCE`/`>IN`; Forth runs `BEGIN REFILL WHILE INTERPRET REPEAT` (tkernel `INTERPRET` is a colon word). Path copy for `(OPEN-INC)` is on the CPU stack (`PATHBUF_N` 272), same as host `(INCLUDED)`. `\` and `(` are IMMEDIATE so included source can comment. `INCLUDED` CATCHes the loop so `THROW` still closes the file. Host cells: `HOST_INCLUDED` 0xA0, `HOST_REFILL` 0xB0, `HOST_CLOSE` 0xB8. `make test-inc` loads `inc-probe.fth` (prints 99), `tinc-ok.fth` (`INC-OK` → 7), nested `tinc-nest.fth` (leaves 8), and `no-such.fth ?`.
-- Target `DOES>` (VIEW at nfa+1, `DODOES` trampoline to colon `(DODOES-GO)` via origin 0xC0, `NFA-FROM-CFA` walks CONTEXT/CURRENT/`FORTH-WORDLIST`). Runtime `VOCABULARY` plants `#THREADS`, voc-link (`LINK,`), and threads in the PFA then `DOES> 2 CELLS + CONTEXT !` (same layout as kernel `DOVOC` FORTH). `WORDLIST` `#WORDLIST` `GET-ORDER` `SET-ORDER` `ALSO` `PREVIOUS` `ONLY` `DEFINITIONS` `GET-CURRENT` `SET-CURRENT`. `PARSE` `PLACE` `+PLACE` `(SLIT)` `SLITERAL` `POSTPONE` compiling `."` / `S"` (`(SLIT,)` because meta `POSTPONE` is MAKE-CODE). Runtime `IMMEDIATE` `C,` `SOURCE` `CHAR+` `SEARCH-WORDLIST`. Bump `ALLOCATE`/`FREE` from `HEAP-PTR` (0x40000). Image ~15580 APP + ~5760 heads. `make test-does` FLOADs `tdoes-test.fth` (`DOES>` CONST, `VOCABULARY FOO`, `POSTPONE +`, `VALUE`/`TO`, `S"`) → `tdoes-test fails 0`.
+- Target `DOES>` (VIEW at nfa+1, `DODOES` trampoline to colon `(DODOES-GO)` via origin 0xC0, `NFA-FROM-CFA` walks CONTEXT/CURRENT/`FORTH-WORDLIST`). Runtime `VOCABULARY` plants `#THREADS`, voc-link (`LINK,`), and threads in the PFA then `DOES> 2 CELLS + CONTEXT !` (same layout as kernel `DOVOC` FORTH). `WORDLIST` `#WORDLIST` `GET-ORDER` `SET-ORDER` `ALSO` `PREVIOUS` `ONLY` `DEFINITIONS` `GET-CURRENT` `SET-CURRENT`. `PARSE` `PLACE` `+PLACE` `(SLIT)` `SLITERAL` `POSTPONE` compiling `."` / `S"` (`(SLIT,)` because meta `POSTPONE` is MAKE-CODE). Runtime `IMMEDIATE` `C,` `SOURCE` `CHAR+` `SEARCH-WORDLIST`. Bump `ALLOCATE`/`FREE` from `HEAP-PTR` (`SSEPARATION + SYSSIZE`). Image 22372 APP + 7760 heads. `make test-does` FLOADs `tdoes-test.fth` (`DOES>` CONST, `VOCABULARY FOO`, `POSTPONE +`, `VALUE`/`TO`, `S"`) → `tdoes-test fails 0`.
 - FIND walks each hash-thread LFA. MATCH length-mismatch drops nfa, len, and addr (`R> DROP 2DROP`). FIND’s voc-miss `IF` already consumes the 0 (same as original `(FIND)`); an extra `DROP` ate CONTEXT on empty threads (`2`, `3`).
 - `?CONDITION` consumes its flag (`TRUE - IF … THEN`); host `ABORT` does not.
-- `SAVE2` / `(INCLUDED)` copy the path onto the CPU stack. Image `SCRATCH` (0x800) is the outer interpreter’s RETC cell.
+- `SAVE2` / `(INCLUDED)` copy the path onto the CPU stack. Image `SCRATCH` (0x800) is the outer interpreter’s RETC cell. The loaded image’s `SAVE2` calls `w32z_host_save2` through origin `0xA8`.
+- Circular build: `SSEPARATION` 768 KB, `APPSIZE` 700 KB, `SYSSIZE` 400 KB, `HEAP-PTR` at `SSEPARATION+SYSSIZE`, loader map 4 MB. `IMAGE`/`HIMAGE` stay 64 KB via `ALLOCATE`. `make test-circle` boots image A (`forth.s`), writes B, boots B, writes C. A, B, and C compare equal. `2 3 + .` is 5. `tdoes-test` and `tlocals-test` fail 0. Target `>WORDLIST` is `>BODY 2 CELLS +`. Host `>WORDLIST` is unchanged.
 - Doc: `Resources/Docs/META.md`.
 
 ### Portable library, locals, and SEE (2026-12-15)

@@ -7,7 +7,7 @@
 \   0x00 ORIG  0x04 MAGIC  0x08 APPSIZE  0x0C AACTUAL
 \   0x10 SYSSIZE  0x14 SACTUAL  0x18 SSEPARATION  0x1C ENTRY
 \   0x80 HOST_EMIT  0x88 HOST_KEY  0x90 HOST_KEYQ  0x98 HOST_RETC
-\   0xA0 HOST_INCLUDED  0xB0 HOST_REFILL  0xB8 HOST_CLOSE
+\   0xA0 HOST_INCLUDED  0xA8 HOST_SAVE2  0xB0 HOST_REFILL  0xB8 HOST_CLOSE
 \   0xC0 xt of (DODOES-GO)
 \   0xC8 WARM  0xD0 (EVAL-LINE)  0xD8 BYE
 \   0x100 DP  0x104 SDP  0x108 >IN  0x10C STATE  0x110 BASE
@@ -257,6 +257,48 @@ CODE (CLOSE-INC)
         CBZ     X1 , @@1
         BLR     X1
 @@1:    NEXT
+        END-CODE
+
+\ ( haddr hlen daddr dlen addr u -- ior )
+\ Same picture as host p_save2. The cell under haddr stays put: it is the
+\ previous TOS, and DEPTH does not count the register. x20 is not needed
+\ across the BLR. 168 is HOST_SAVE2. Path cap 259 leaves a null in the
+\ 272-byte CPU-stack buffer. MOV Xn, SP is not used (encodes XZR).
+CODE SAVE2
+        MOV     W6 , W20
+        LDR     W5 , [X22] , # 4
+        LDR     W4 , [X22] , # 4
+        LDR     W3 , [X22] , # 4
+        LDR     W2 , [X22] , # 4
+        LDR     W1 , [X22] , # 4
+        CMP     W6 , # 259
+        B.LS    @@1
+        MOV     W6 , # 259
+@@1:    STP     X29 , X30 , -16 [SP] !
+        SUB     SP , SP , # 272
+        ADD     X7 , SP , # 0
+        ADD     X8 , X25 , W5 , UXTW
+        MOV     W9 , W6
+@@2:    CBZ     W9 , @@3
+        LDRB    W10 , [X8] , # 1
+        STRB    W10 , [X7] , # 1
+        SUB     W9 , W9 , # 1
+        B       @@2
+@@3:    STRB    WZR , [X7]
+        MOV     W0 , W1
+        MOV     W1 , W2
+        MOV     W2 , W3
+        MOV     W3 , W4
+        ADD     X4 , SP , # 0
+        LDR     X5 , 168 [X25]
+        CBZ     X5 , @@4
+        BLR     X5
+        B       @@5
+@@4:    MOV     W0 , # -1
+@@5:    ADD     SP , SP , # 272
+        LDP     X29 , X30 , [SP] , # 16
+        MOV     W20 , W0
+        NEXT
         END-CODE
 
 \ -------------------- Branching & looping --------------------
@@ -1408,6 +1450,10 @@ VARIABLE LOCFLG
         CREATE  157 #WORDLIST DROP
         DOES>  2 CELLS + CONTEXT ! ;
 
+\ Wid is the thread table. Kernel VOCABULARY and Order.f's DOES> (PFA-4+12)
+\ both land on PFA+8. Host >WORDLIST is >BODY @ and must stay that way.
+: >WORDLIST  >BODY 2 CELLS + ;
+
 VARIABLE HEAP-PTR
 : ALLOCATE  ( n -- addr ior )
         ALIGNED HEAP-PTR @ SWAP OVER + HEAP-PTR ! 0 ;
@@ -1586,7 +1632,7 @@ VARIABLE WCOL
         10 BASE !
         0 STATE !
         0 LP !
-        262144 HEAP-PTR ! ;
+        24 @ 16 @ + HEAP-PTR ! ;
 
 \ App / typed QUIT: empty the stacks and ABORT back to CATCH so eval
 \ returns. Do not QUERY — KEY is a trampoline and that loop never UNNESTs.
@@ -1642,7 +1688,7 @@ DROP
 ' WARM ORIGIN 200 + !-T
 ' (EVAL-LINE) ORIGIN 208 + !-T
 ' BYE ORIGIN 216 + !-T
-262144 ' HEAP-PTR >BODY !-T
+SSEPARATION SYSSIZE + ' HEAP-PTR >BODY !-T
 
 CR ." Target HERE-T: " HERE-T ORIGIN - . CR
 CR ." Target HERE-H: " HERE-H ORIGIN SSEPARATION + - . CR
@@ -1653,4 +1699,4 @@ CR ." stack: " DEPTH . CR
 HIMAGE HERE-H ORIGIN SSEPARATION + - IMAGE HERE-T ORIGIN - DUAL-SAVE build/tkernel.img
 
 CR HERE-T ORIGIN - . ." bytes dictionary + "
-HERE-H ORIGIN SSEPARATION + - . ." bytes heads written to build/tkernel.img" CR
+HERE-H ORIGIN SSEPARATION + - . ." bytes heads written" CR

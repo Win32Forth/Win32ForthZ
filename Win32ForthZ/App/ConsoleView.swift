@@ -21,7 +21,7 @@ extension Notification.Name {
     static let toolsViewDocs = Notification.Name("Win32ForthZViewDocs")
 }
 
-private let banner = "=== Win32ForthZ 0.1.0 === Dec 14, 2026 10:42 AM ===\n"
+private let banner = "=== Win32ForthZ 0.5.0 === Dec 15, 2026 9:56 PM ===\n"
 
 struct ConsoleView: View {
     @State private var consoleText = banner

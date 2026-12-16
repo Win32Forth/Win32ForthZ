@@ -14,7 +14,7 @@ SDK := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun -sdk macosx --show-sdk-path)
 ASFLAGS := -arch arm64 -I$(KDIR)
 CFLAGS  := -arch arm64 -isysroot $(SDK) -I$(KDIR) -Wall -Wextra -O2
 
-.PHONY: all clean test test-asm test-host test-meta test-img test-inc test-does test-locals test-lib test-eval
+.PHONY: all clean test test-asm test-host test-meta test-img test-inc test-does test-locals test-lib test-eval test-circle
 
 all: $(BUILD)/w32z
 
@@ -83,6 +83,15 @@ test-lib: test-img
 
 test-eval: test-meta $(BUILD)/w32z_eval
 	$(BUILD)/w32z_eval $(BUILD)/tkernel.img '2 3 + .'
+
+# Image A (forth.s) writes B, B writes C, B and C match. Not part of `test`.
+test-circle: test-meta $(BUILD)/w32z_img
+	printf 'INCLUDE Win32ForthZ/Kernel/meta-self.fth\n' | $(BUILD)/w32z_img $(BUILD)/tkernel.img
+	test -s $(BUILD)/tkernel-next.img
+	mv $(BUILD)/tkernel-next.img $(BUILD)/tkernel-self.img
+	printf 'INCLUDE Win32ForthZ/Kernel/meta-self.fth\n' | $(BUILD)/w32z_img $(BUILD)/tkernel-self.img
+	cmp $(BUILD)/tkernel-self.img $(BUILD)/tkernel-next.img
+	printf '2 3 + .\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel-next.img
 
 clean:
 	rm -rf $(BUILD)

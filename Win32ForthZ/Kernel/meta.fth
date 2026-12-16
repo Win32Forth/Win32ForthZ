@@ -31,13 +31,29 @@ IN-META
 
 157 CONSTANT #THREADS
 
+\ Loaded-image room (original Meta.f sizes). The kernel body itself stays
+\ under /IMAGE; the gap between AACTUAL and SSEPARATION is where AutoLoad,
+\ the assembler, and this file compile when that image rebuilds itself.
 0 VALUE ORIGIN
-65536 VALUE SSEPARATION
-65536 VALUE APPSIZE
-65536 VALUE SYSSIZE
+1024 768 * VALUE SSEPARATION
+1024 700 * VALUE APPSIZE
+1024 400 * VALUE SYSSIZE
 
-CREATE IMAGE  65536 ALLOT  IMAGE  65536 ERASE
-CREATE HIMAGE 65536 ALLOT  HIMAGE 65536 ERASE
+65536 CONSTANT /IMAGE
+/IMAGE ALLOCATE DROP VALUE IMAGE    IMAGE  /IMAGE ERASE
+/IMAGE ALLOCATE DROP VALUE HIMAGE   HIMAGE /IMAGE ERASE
+
+\ DUAL-SAVE always parses the filename in the source line. A nonzero
+\ META-OUT-U selects a different file so a running image is not overwritten.
+\ The name is copied: S" leaves a pointer into TIB, and the next line refills it.
+CREATE META-OUT-NAME  260 ALLOT
+VARIABLE META-OUT-A
+VARIABLE META-OUT-U
+: META-OUT  ( a u -- )
+        DUP 259 > IF DROP 259 THEN
+        DUP META-OUT-U !
+        META-OUT-NAME SWAP MOVE
+        META-OUT-NAME META-OUT-A ! ;
 
 VARIABLE DP-T   ORIGIN               DP-T !
 VARIABLE DP-H   ORIGIN SSEPARATION + DP-H !
@@ -80,7 +96,9 @@ VARIABLE DP-H   ORIGIN SSEPARATION + DP-H !
 : HALIGN   HERE-H ALIGNED HERE-H - ALLOT-H ;
 
 : DUAL-SAVE  ( Haddr Hlen Daddr Dlen -<filename>- )
-        BL WORD COUNT SAVE2
+        BL WORD COUNT
+        META-OUT-U @ IF 2DROP META-OUT-A @ META-OUT-U @ THEN
+        SAVE2
         IF ." Cannot write image" CR THEN ;
 
 ' HERE-T SET-CODE-HERE
