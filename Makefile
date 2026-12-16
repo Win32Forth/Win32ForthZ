@@ -14,7 +14,7 @@ SDK := $(shell DEVELOPER_DIR=$(DEVELOPER_DIR) xcrun -sdk macosx --show-sdk-path)
 ASFLAGS := -arch arm64 -I$(KDIR)
 CFLAGS  := -arch arm64 -isysroot $(SDK) -I$(KDIR) -Wall -Wextra -O2
 
-.PHONY: all clean test test-asm test-host test-meta test-img test-inc test-does
+.PHONY: all clean test test-asm test-host test-meta test-img test-inc test-does test-locals test-lib test-eval
 
 all: $(BUILD)/w32z
 
@@ -37,9 +37,19 @@ $(BUILD)/tkernel_enter.o: $(KDIR)/tkernel_enter.s | $(BUILD)
 	$(AS) -arch arm64 -o $@ $<
 
 $(BUILD)/tkernel_load.o: $(KDIR)/tkernel_load.c | $(BUILD)
+	$(CC) $(CFLAGS) -DW32Z_IMG_MAIN -c -o $@ $(KDIR)/tkernel_load.c
+
+$(BUILD)/tkernel_load_lib.o: $(KDIR)/tkernel_load.c $(KDIR)/kernel_api.h | $(BUILD)
 	$(CC) $(CFLAGS) -c -o $@ $(KDIR)/tkernel_load.c
 
+$(BUILD)/tkernel_eval_cli.o: $(KDIR)/tkernel_eval_cli.c $(KDIR)/kernel_api.h | $(BUILD)
+	$(CC) $(CFLAGS) -c -o $@ $(KDIR)/tkernel_eval_cli.c
+
 $(BUILD)/w32z_img: $(BUILD)/tkernel_enter.o $(BUILD)/tkernel_load.o
+	$(CC) $(CFLAGS) -o $@ $^
+	codesign -s - --entitlements tools/w32z_img.entitlements -f $@
+
+$(BUILD)/w32z_eval: $(BUILD)/tkernel_enter.o $(BUILD)/tkernel_load_lib.o $(BUILD)/tkernel_eval_cli.o
 	$(CC) $(CFLAGS) -o $@ $^
 	codesign -s - --entitlements tools/w32z_img.entitlements -f $@
 
@@ -64,6 +74,15 @@ test-inc: test-img
 
 test-does: test-img
 	printf 'INCLUDE Win32ForthZ/Kernel/tdoes-test.fth\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel.img
+
+test-locals: test-img
+	printf 'INCLUDE Win32ForthZ/Kernel/tlocals-test.fth\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel.img
+
+test-lib: test-img
+	printf 'INCLUDE Win32ForthZ/Resources/Library/extend-mac.fth\nBYE\n' | $(BUILD)/w32z_img $(BUILD)/tkernel.img
+
+test-eval: test-meta $(BUILD)/w32z_eval
+	$(BUILD)/w32z_eval $(BUILD)/tkernel.img '2 3 + .'
 
 clean:
 	rm -rf $(BUILD)

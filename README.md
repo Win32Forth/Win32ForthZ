@@ -2,7 +2,7 @@
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002).
 
-**Current:** 0.1.0 (build 1) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel with `:` `;` `CATCH` `DOES>` wordlists `POSTPONE` (`make test-img` prints `5`). See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
+**Current:** 0.1.0 (build 1) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel. Startup AUTOLOAD INCLUDEs the portable Library (`SEE`, temporary `WORDS`, locals). `make test-img` prints `5`; `make test-lib` loads `extend-mac.fth`. See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md).
 
 Cells are 32-bit. Forth addresses are offsets from the image origin, matching classic Win32Forth EDI-relative addressing. The host process is 64-bit ARM64; Apple Silicon has no 32-bit processes.
 
@@ -28,6 +28,8 @@ make test-meta
 make test-img
 make test-inc
 make test-does
+make test-lib
+make test-eval
 ```
 
 CLI: `build/w32z` reads Forth from stdin, one line at a time. `STATE` persists across lines. After each line it prints `ok` and, if the stack is non-empty, `<depth>`.
@@ -40,7 +42,13 @@ xcodebuild -project Win32ForthZ.xcodeproj -scheme Win32ForthZ -configuration Deb
 open DerivedData/Build/Products/Debug/Win32ForthZ.app
 ```
 
-The console protects engine output, commits the full input line on Return, recalls history with Up/Down, and prints `ok(n)>` after each line. Tools menu: CLS, FLOAD, CHDIR. Type `BYE` to quit. Tools → FLOAD interprets a file line-by-line the same way the CLI does.
+The console protects engine output, commits the full input line on Return, recalls history with Up/Down, and prints `ok(n)>` after each line. It runs the meta-compiled `tkernel.img` (same Forth as `build/w32z_img`). Tools menu: CLS, FLOAD, CHDIR. Type `BYE` to quit. Tools → FLOAD is Forth `INCLUDE`. Startup interprets `Win32ForthZ/Resources/AutoLoad/autoload.fth`, which INCLUDEs the Library:
+
+```
+INCLUDE Win32ForthZ/Resources/Library/extend-mac.fth
+```
+
+CLI `build/w32z` is the slim host kernel used to meta-compile. `build/w32z_img` COLD also runs AUTOLOAD (CWD must be the project folder).
 
 ## Kernel notes
 

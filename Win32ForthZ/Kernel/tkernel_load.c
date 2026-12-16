@@ -1,3 +1,4 @@
+
 /*
  * Win32ForthZ — loader for a meta-compiled tkernel.img.
  * Public domain.
@@ -5,7 +6,13 @@
  * Dual image: APP bytes then heads. Heads are mapped at origin+SSEPARATION.
  * Apple Silicon W^X: the same pages are mapped twice — RW for dictionary
  * and stacks (x25), RX for native CODE (x27). Target NEXT branches via x27.
+ *
+ * W32Z_IMG_MAIN: CLI `w32z_img` enters COLD/QUIT.
+ * Otherwise: kernel_init_path / kernel_eval for the Swift console
+ * (one-line (EVAL-LINE), not QUERY).
  */
+
+#include "kernel_api.h"
 
 #include <errno.h>
 #include <signal.h>
@@ -31,6 +38,9 @@
 #define HOST_INCLUDED   0xA0
 #define HOST_REFILL     0xB0
 #define HOST_CLOSE      0xB8
+#define V_WARM          0xC8
+#define V_EVAL          0xD0
+#define V_BYE           0xD8
 #define V_TIN           0x108
 #define V_SOURCEA       0x160
 #define V_SOURCEL       0x164
@@ -38,14 +48,36 @@
 #define V_RP0           0x188
 #define TIB             0x320
 #define TIB_SIZE        1024
+#define SCRATCH         0x800
 #define MAX_INC         8
 #define MAP_SIZE        (1024u * 1024u)
 
 extern int w32z_img_enter(void *rw, void *rx, uint32_t entry_cfa);
 extern uint64_t w32z_enter_dbg[5];
+extern uint64_t w32z_saved_dsp;
+extern uint64_t w32z_saved_rsp;
+extern uint64_t w32z_saved_tos;
 
 static uint8_t *g_rw;
 static uint8_t *g_rx;
+
+static void (*emit_fn)(int c);
+static int (*key_fn)(void);
+static int (*keyq_fn)(void);
+
+/* Swift emit trampolines must not run on the Forth thread (BLR from
+ * CODE EMIT). Buffer here; kernel_eval drains after w32z_img_enter. */
+#define EMIT_BUF 262144
+static unsigned char emit_buf[EMIT_BUF];
+static unsigned emit_len;
+
+static void drain_emit(void) {
+    unsigned i;
+    if (!emit_fn || emit_len == 0) return;
+    for (i = 0; i < emit_len; i++)
+        emit_fn((int)emit_buf[i]);
+    emit_len = 0;
+}
 
 static void on_fault(int sig, siginfo_t *si, void *u) {
     ucontext_t *uc = (ucontext_t *)u;
@@ -82,18 +114,27 @@ extern void w32z_img_retc(void);
 
 static void img_emit(int c) {
     unsigned char b = (unsigned char)c;
+    if (emit_fn) {
+        if (emit_len < EMIT_BUF)
+            emit_buf[emit_len++] = b;
+        return;
+    }
     fwrite(&b, 1, 1, stdout);
     fflush(stdout);
 }
 
 static int img_key(void) {
-    int c = getchar();
-    if (c == EOF)
-        exit(0);
-    return c;
+    if (key_fn) return key_fn();
+    {
+        int c = getchar();
+        if (c == EOF)
+            exit(0);
+        return c;
+    }
 }
 
 static int img_keyq(void) {
+    if (keyq_fn) return keyq_fn();
     return 0;
 }
 
@@ -219,86 +260,7 @@ static void *map_rx_alias(void *rw, size_t n) {
 #endif
 }
 
-int main(int argc, char **argv) {
-    const char *path;
-    FILE *fp;
-    uint8_t *file;
-    long flen;
-    uint32_t magic, aactual, sactual, ssep, entry;
-    uint8_t *rw;
-    void *rx;
-    int rc;
-
-    setvbuf(stdout, NULL, _IONBF, 0);
-    setvbuf(stderr, NULL, _IONBF, 0);
-    setvbuf(stdin, NULL, _IONBF, 0);
-
-    path = (argc > 1) ? argv[1] : "build/tkernel.img";
-    fp = fopen(path, "rb");
-    if (!fp) {
-        fprintf(stderr, "w32z_img: cannot open %s: %s\n", path, strerror(errno));
-        return 1;
-    }
-    if (fseek(fp, 0, SEEK_END) != 0) {
-        fclose(fp);
-        return 1;
-    }
-    flen = ftell(fp);
-    rewind(fp);
-    if (flen < 32) {
-        fprintf(stderr, "w32z_img: %s too small\n", path);
-        fclose(fp);
-        return 1;
-    }
-    file = malloc((size_t)flen);
-    if (!file || fread(file, 1, (size_t)flen, fp) != (size_t)flen) {
-        fprintf(stderr, "w32z_img: read failed\n");
-        fclose(fp);
-        free(file);
-        return 1;
-    }
-    fclose(fp);
-
-    magic   = *(uint32_t *)(file + 4);
-    aactual = *(uint32_t *)(file + 12);
-    sactual = *(uint32_t *)(file + 20);
-    ssep    = *(uint32_t *)(file + 24);
-    entry   = *(uint32_t *)(file + 28);
-    if (magic != MAGICN) {
-        fprintf(stderr, "w32z_img: bad MAGIC# %u\n", magic);
-        free(file);
-        return 1;
-    }
-    if (aactual == 0 || aactual > (uint32_t)flen) aactual = (uint32_t)flen;
-    if (sactual && aactual + sactual > (uint32_t)flen) {
-        fprintf(stderr, "w32z_img: truncated dual image\n");
-        free(file);
-        return 1;
-    }
-    if (ssep == 0) ssep = 65536;
-    if (entry == 0) {
-        fprintf(stderr, "w32z_img: ENTRY is 0\n");
-        free(file);
-        return 1;
-    }
-    if (ssep + sactual + 0x3000 > MAP_SIZE) {
-        fprintf(stderr, "w32z_img: image does not fit MAP_SIZE\n");
-        free(file);
-        return 1;
-    }
-
-    rw = map_rw(MAP_SIZE);
-    if (!rw) {
-        fprintf(stderr, "w32z_img: mmap RW failed: %s\n", strerror(errno));
-        free(file);
-        return 1;
-    }
-
-    memset(rw, 0, MAP_SIZE);
-    memcpy(rw, file, aactual);
-    if (sactual) memcpy(rw + ssep, file + aactual, sactual);
-    free(file);
-
+static void plant_hosts(uint8_t *rw) {
     *(void **)(rw + HOST_EMIT) = (void *)(uintptr_t)img_emit;
     *(void **)(rw + HOST_KEY)  = (void *)(uintptr_t)img_key;
     *(void **)(rw + HOST_KEYQ) = (void *)(uintptr_t)img_keyq;
@@ -308,39 +270,234 @@ int main(int argc, char **argv) {
     *(void **)(rw + HOST_CLOSE)    = (void *)(uintptr_t)img_close_inc;
     *(uint32_t *)(rw + V_SP0)  = (uint32_t)(MAP_SIZE - 0x2000);
     *(uint32_t *)(rw + V_RP0)  = (uint32_t)(MAP_SIZE - 0x1000);
+}
+
+static void install_faults(void) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa);
+    sa.sa_sigaction = on_fault;
+    sa.sa_flags = SA_SIGINFO;
+    sigaction(SIGILL, &sa, NULL);
+    sigaction(SIGBUS, &sa, NULL);
+    sigaction(SIGSEGV, &sa, NULL);
+}
+
+static int boot_bytes(uint8_t *file, long flen, int verbose) {
+    uint32_t magic, aactual, sactual, ssep, entry;
+    uint8_t *rw;
+    void *rx;
+
+    magic   = *(uint32_t *)(file + 4);
+    aactual = *(uint32_t *)(file + 12);
+    sactual = *(uint32_t *)(file + 20);
+    ssep    = *(uint32_t *)(file + 24);
+    entry   = *(uint32_t *)(file + 28);
+    if (magic != MAGICN) {
+        fprintf(stderr, "w32z_img: bad MAGIC# %u\n", magic);
+        return -1;
+    }
+    if (aactual == 0 || aactual > (uint32_t)flen) aactual = (uint32_t)flen;
+    if (sactual && aactual + sactual > (uint32_t)flen) {
+        fprintf(stderr, "w32z_img: truncated dual image\n");
+        return -1;
+    }
+    if (ssep == 0) ssep = 65536;
+    if (entry == 0) {
+        fprintf(stderr, "w32z_img: ENTRY is 0\n");
+        return -1;
+    }
+    if (ssep + sactual + 0x3000 > MAP_SIZE) {
+        fprintf(stderr, "w32z_img: image does not fit MAP_SIZE\n");
+        return -1;
+    }
+
+    rw = map_rw(MAP_SIZE);
+    if (!rw) {
+        fprintf(stderr, "w32z_img: mmap RW failed: %s\n", strerror(errno));
+        return -1;
+    }
+
+    memset(rw, 0, MAP_SIZE);
+    memcpy(rw, file, aactual);
+    if (sactual) memcpy(rw + ssep, file + aactual, sactual);
+
+    plant_hosts(rw);
 
     rx = map_rx_alias(rw, MAP_SIZE);
     if (!rx) {
         munmap(rw, MAP_SIZE);
-        return 1;
+        return -1;
     }
 
     g_rw = rw;
     g_rx = rx;
-    {
-        struct sigaction sa;
-        memset(&sa, 0, sizeof sa);
-        sa.sa_sigaction = on_fault;
-        sa.sa_flags = SA_SIGINFO;
-        sigaction(SIGILL, &sa, NULL);
-        sigaction(SIGBUS, &sa, NULL);
-        sigaction(SIGSEGV, &sa, NULL);
+    install_faults();
+
+    if (verbose) {
+        fprintf(stderr, "w32z_img: rw=%p rx=%p entry=%u cfa=%u\n",
+                (void *)rw, rx, entry, *(uint32_t *)(rw + entry));
+        fprintf(stderr, "w32z_img: rw[code]=%08x rx[code]=%08x\n",
+                *(uint32_t *)(rw + 0x1000), *(uint32_t *)((uint8_t *)rx + 0x1000));
+        fprintf(stderr, "w32z_img: body %08x %08x %08x %08x\n",
+                *(uint32_t *)(rw + entry + 4),
+                *(uint32_t *)(rw + entry + 8),
+                *(uint32_t *)(rw + entry + 12),
+                *(uint32_t *)(rw + entry + 16));
+        fprintf(stderr, "w32z_img: SP0=%u RP0=%u eval=%u\n",
+                *(uint32_t *)(rw + V_SP0), *(uint32_t *)(rw + V_RP0),
+                *(uint32_t *)(rw + V_EVAL));
     }
-    fprintf(stderr, "w32z_img: rw=%p rx=%p entry=%u cfa=%u\n",
-            (void *)rw, rx, entry, *(uint32_t *)(rw + entry));
-    fprintf(stderr, "w32z_img: rw[code]=%08x rx[code]=%08x\n",
-            *(uint32_t *)(rw + 0x1000), *(uint32_t *)((uint8_t *)rx + 0x1000));
+    (void)V_WARM;
+    return 0;
+}
 
-    fprintf(stderr, "w32z_img: body %08x %08x %08x %08x\n",
-            *(uint32_t *)(rw + entry + 4),
-            *(uint32_t *)(rw + entry + 8),
-            *(uint32_t *)(rw + entry + 12),
-            *(uint32_t *)(rw + entry + 16));
-    fprintf(stderr, "w32z_img: SP0=%u RP0=%u\n",
-            *(uint32_t *)(rw + 0x184), *(uint32_t *)(rw + 0x188));
+static int boot_path(const char *path, int verbose) {
+    FILE *fp;
+    uint8_t *file;
+    long flen;
+    int rc;
 
-    rc = w32z_img_enter(rw, rx, entry);
-    if (rx != rw) munmap(rx, MAP_SIZE);
-    munmap(rw, MAP_SIZE);
+    fp = fopen(path, "rb");
+    if (!fp) {
+        fprintf(stderr, "w32z_img: cannot open %s: %s\n", path, strerror(errno));
+        return -1;
+    }
+    if (fseek(fp, 0, SEEK_END) != 0) {
+        fclose(fp);
+        return -1;
+    }
+    flen = ftell(fp);
+    rewind(fp);
+    if (flen < 32) {
+        fprintf(stderr, "w32z_img: %s too small\n", path);
+        fclose(fp);
+        return -1;
+    }
+    file = malloc((size_t)flen);
+    if (!file || fread(file, 1, (size_t)flen, fp) != (size_t)flen) {
+        fprintf(stderr, "w32z_img: read failed\n");
+        fclose(fp);
+        free(file);
+        return -1;
+    }
+    fclose(fp);
+    rc = boot_bytes(file, flen, verbose);
+    free(file);
     return rc;
 }
+
+void kernel_set_emit(void (*fn)(int c)) {
+    emit_fn = fn;
+}
+
+void kernel_set_key(int (*fn)(void)) {
+    key_fn = fn;
+}
+
+void kernel_set_key_q(int (*fn)(void)) {
+    keyq_fn = fn;
+}
+
+void *kernel_image(void) { return g_rw; }
+size_t kernel_image_size(void) { return MAP_SIZE; }
+
+int kernel_init_path(const char *path) {
+    int rc;
+
+    if (g_rw) return 0;
+    if (!path || !path[0]) return -1;
+    rc = boot_path(path, 0);
+    if (rc) return rc;
+    /* Prime DSP/RSP/TOS so DEPTH and the first eval share stacks. */
+    return kernel_eval("", 0);
+}
+
+int kernel_init(void) {
+    const char *p;
+
+    if (g_rw) return 0;
+    p = getenv("W32Z_IMAGE");
+    if (p && p[0]) return kernel_init_path(p);
+    return kernel_init_path("build/tkernel.img");
+}
+
+int kernel_eval(const char *line, size_t n) {
+    uint8_t *img;
+    uint32_t eval_xt, bye_xt;
+
+    if (!g_rw) {
+        int r = kernel_init();
+        if (r) return r;
+    }
+    if (!line) return 0;
+    img = g_rw;
+    if (n >= TIB_SIZE - 1) n = TIB_SIZE - 1;
+    memcpy(img + TIB, line, n);
+    img[TIB + n] = 0;
+    *(uint32_t *)(img + V_SOURCEL) = (uint32_t)n;
+    *(uint32_t *)(img + V_SOURCEA) = TIB;
+    *(uint32_t *)(img + V_TIN) = 0;
+
+    eval_xt = *(uint32_t *)(img + V_EVAL);
+    bye_xt  = *(uint32_t *)(img + V_BYE);
+    if (eval_xt == 0 || bye_xt == 0) {
+        fprintf(stderr, "w32z_img: image has no (EVAL-LINE)/BYE cells\n");
+        return -1;
+    }
+    *(uint32_t *)(img + SCRATCH) = bye_xt;
+    emit_len = 0;
+    {
+        int r = w32z_img_enter(g_rw, g_rx, eval_xt);
+        drain_emit();
+        return r;
+    }
+}
+
+int kernel_data_depth(void) {
+    uint32_t sp0;
+    uint32_t dsp_off;
+    int32_t cells;
+
+    if (!g_rw || w32z_saved_dsp == 0) return 0;
+    sp0 = *(uint32_t *)(g_rw + V_SP0);
+    dsp_off = (uint32_t)((uintptr_t)w32z_saved_dsp - (uintptr_t)g_rw);
+    /* Same as Forth DEPTH: (SP0-DSP)/4. DSP at SP0 is empty (0).
+     * Signed so a DSP past SP0 is negative, not 0xFFFFFFFE. */
+    cells = ((int32_t)sp0 - (int32_t)dsp_off) / 4;
+    return (int)cells;
+}
+
+int w32z_vm_interpret_tib(void) {
+    return kernel_eval((const char *)(g_rw + TIB),
+                       (size_t)*(uint32_t *)(g_rw + V_SOURCEL));
+}
+
+int w32z_host_refill(void) { return img_refill(); }
+int w32z_host_included(const char *path) { return img_open_inc(path); }
+int w32z_host_save2(uint32_t haddr, uint32_t hlen,
+                    uint32_t daddr, uint32_t dlen, const char *path) {
+    (void)haddr; (void)hlen; (void)daddr; (void)dlen; (void)path;
+    return -1;
+}
+
+#ifdef W32Z_IMG_MAIN
+int main(int argc, char **argv) {
+    const char *path;
+    int rc;
+
+    setvbuf(stdout, NULL, _IONBF, 0);
+    setvbuf(stderr, NULL, _IONBF, 0);
+    setvbuf(stdin, NULL, _IONBF, 0);
+
+    path = (argc > 1) ? argv[1] : "build/tkernel.img";
+    if (boot_path(path, 1) != 0)
+        return 1;
+
+    rc = w32z_img_enter(g_rw, g_rx, 0);
+    if (g_rx && g_rx != g_rw) munmap(g_rx, MAP_SIZE);
+    munmap(g_rw, MAP_SIZE);
+    g_rw = NULL;
+    g_rx = NULL;
+    return rc;
+}
+#endif

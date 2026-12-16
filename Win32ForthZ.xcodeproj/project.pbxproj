@@ -12,9 +12,9 @@
 		A1000003 /* ConsoleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000103 /* ConsoleView.swift */; };
 		A1000004 /* ConsoleTextView.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000104 /* ConsoleTextView.swift */; };
 		A1000005 /* KernelBridge.swift in Sources */ = {isa = PBXBuildFile; fileRef = A1000105 /* KernelBridge.swift */; };
-		A1000006 /* forth.s in Sources */ = {isa = PBXBuildFile; fileRef = A1000106 /* forth.s */; };
-		A1000007 /* kernel_host.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000107 /* kernel_host.c */; };
 		A1000008 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A100010A /* Assets.xcassets */; };
+		A1000009 /* tkernel_load.c in Sources */ = {isa = PBXBuildFile; fileRef = A1000111 /* tkernel_load.c */; };
+		A100000A /* tkernel_enter.s in Sources */ = {isa = PBXBuildFile; fileRef = A1000112 /* tkernel_enter.s */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXBuildRule section */
@@ -50,6 +50,9 @@
 		A100010E /* Library */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Library; sourceTree = "<group>"; };
 		A100010F /* Docs */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Docs; sourceTree = "<group>"; };
 		A1000110 /* Sources */ = {isa = PBXFileReference; lastKnownFileType = folder; path = Sources; sourceTree = "<group>"; };
+		A1000111 /* tkernel_load.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = tkernel_load.c; sourceTree = "<group>"; };
+		A1000112 /* tkernel_enter.s */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.asm; path = tkernel_enter.s; sourceTree = "<group>"; };
+		A1000113 /* tkernel.fth */ = {isa = PBXFileReference; lastKnownFileType = text; path = tkernel.fth; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -111,6 +114,9 @@
 				A1000107 /* kernel_host.c */,
 				A1000108 /* kernel_api.h */,
 				A1000109 /* kernel.fth */,
+				A1000111 /* tkernel_load.c */,
+				A1000112 /* tkernel_enter.s */,
+				A1000113 /* tkernel.fth */,
 			);
 			path = Kernel;
 			sourceTree = "<group>";
@@ -148,6 +154,7 @@
 				A1000701 /* Copy AutoLoad */,
 				A1000702 /* Copy Library */,
 				A1000703 /* Copy Docs */,
+				A1000704 /* Copy tkernel.img */,
 			);
 			buildRules = (
 				A1000800 /* Assemble kernel from Kernel directory (for .incbin) */,
@@ -281,6 +288,27 @@
 			shellPath = /bin/sh;
 			shellScript = "set -e\nSRC=\"${SRCROOT}/Win32ForthZ/Resources/Docs\"\nDEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/Docs\"\nrm -rf \"${DEST}\"\nmkdir -p \"${DEST}\"\nif [ -d \"${SRC}\" ]; then\n  for f in \"${SRC}\"/* \"${SRC}\"/.[!.]* \"${SRC}\"/..?*; do\n    [ -e \"$f\" ] || continue\n    base=$(basename \"$f\")\n    case \"$base\" in\n      .DS_Store|*.swp|*~) continue ;;\n    esac\n    if [ -f \"$f\" ]; then\n      cp -f \"$f\" \"${DEST}/\"\n    elif [ -d \"$f\" ]; then\n      cp -R \"$f\" \"${DEST}/\"\n    fi\n  done\nfi\n";
 		};
+		A1000704 /* Copy tkernel.img */ = {
+			isa = PBXShellScriptBuildPhase;
+			alwaysOutOfDate = 1;
+			buildActionMask = 2147483647;
+			files = (
+			);
+			inputFileListPaths = (
+			);
+			inputPaths = (
+				"$(SRCROOT)/Win32ForthZ/Kernel/tkernel.fth",
+			);
+			name = "Copy tkernel.img";
+			outputFileListPaths = (
+			);
+			outputPaths = (
+				"$(TARGET_BUILD_DIR)/$(UNLOCALIZED_RESOURCES_FOLDER_PATH)/tkernel.img",
+			);
+			runOnlyForDeploymentPostprocessing = 0;
+			shellPath = /bin/sh;
+			shellScript = "set -e\nexport DEVELOPER_DIR=\"${DEVELOPER_DIR:-/Applications/Xcode-beta.app/Contents/Developer}\"\nIMG=\"${SRCROOT}/build/tkernel.img\"\nKERN=\"${SRCROOT}/Win32ForthZ/Kernel/tkernel.fth\"\nif [ ! -f \"$IMG\" ] || [ -f \"$KERN\" -a \"$KERN\" -nt \"$IMG\" ]; then\n  make -C \"${SRCROOT}\" test-meta\nfi\nif [ ! -f \"$IMG\" ]; then\n  echo \"error: missing ${IMG} (run make test-meta)\" >&2\n  exit 1\nfi\nDEST=\"${TARGET_BUILD_DIR}/${UNLOCALIZED_RESOURCES_FOLDER_PATH}/tkernel.img\"\ncp -f \"$IMG\" \"$DEST\"\necho \"note: copied tkernel.img\"\n";
+		};
 /* End PBXShellScriptBuildPhase section */
 
 /* Begin PBXSourcesBuildPhase section */
@@ -293,8 +321,8 @@
 				A1000003 /* ConsoleView.swift in Sources */,
 				A1000004 /* ConsoleTextView.swift in Sources */,
 				A1000005 /* KernelBridge.swift in Sources */,
-				A1000006 /* forth.s in Sources */,
-				A1000007 /* kernel_host.c in Sources */,
+				A1000009 /* tkernel_load.c in Sources */,
+				A100000A /* tkernel_enter.s in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

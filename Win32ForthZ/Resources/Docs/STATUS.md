@@ -1,7 +1,7 @@
 # Win32ForthZ development status
 
-**Current:** **0.1.0** (build **1**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel with `:` `;` `CATCH` `DEFER` `VALUE`, target `IF`/`DO`, `INCLUDED`, `DOES>`, wordlists, `POSTPONE`  
-**Last updated:** 2026-12-14
+**Current:** **0.1.0** (build **1**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, and a startup Library (`SEE`, temporary `WORDS`, locals). `make test-lib` INCLUDEs `extend-mac.fth`.  
+**Last updated:** 2026-12-15
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002). Cells are 32-bit inside a 64-bit ARM64 host. The Windows port is a separate project, **Win32ForthWin**, and does not start until this Mac kernel and its meta-compiler exist.
 
@@ -25,9 +25,9 @@ Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Wi
 - **April 2002 archive** in-tree: `Archive/win32for_Apr_2_2002/` (Fkernel.f, Meta.f, WinEd/WinView). Lineage is Zimmer 4.2, not Win32Forth v6+.
 - **32-bit ITC kernel** (`Win32ForthZ/Kernel/forth.s`, `kernel_host.c`, `kernel.fth`). Forth addresses are offsets from the image origin (x25). Apple Silicon W^X: dictionary mmap is RW only; bootstrap CODE lives in `.text`; CFA cells hold 32-bit offsets from code origin x27.
 - **CLI** `build/w32z`: stdin interpreter. Checked: `2 3 + .` → 5; `5 SQUARE .` → 25; `-5 ABS .` → 5; `HEX FF .` → FF; `DO`/`LOOP`; `VARIABLE`; `BEGIN`/`UNTIL`.
-- **macOS Swift console** (64Forth interaction model, TZForth-sized): protected engine-output prefix, Return commits the full input line, Up/Down history, `ok(n)>` after eval. Tools: CLS, FLOAD, CHDIR. Typed `BYE` quits; typed `CLS` clears. Host FLOAD interprets a file line-by-line (STATE persists).
-- **Xcode project** `Win32ForthZ.xcodeproj`, scheme Win32ForthZ. Custom assemble rule cds into `Kernel/` so `.incbin "kernel.fth"` resolves. Sandbox off; no JIT entitlement. `ENABLE_USER_SCRIPT_SANDBOXING=NO`. `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
-- Console smoke (Debug app, 2026-12-14): `2 3 + . 5 SQUARE .` printed `5 25` then `ok(0)>`. Working directory seeds to the project folder.
+- **macOS Swift console** (64Forth interaction model, TZForth-sized): protected engine-output prefix, Return commits the full input line, Up/Down history, `ok(n)>` after eval. Tools: CLS, FLOAD, CHDIR. Typed `BYE` quits; typed `CLS` clears. The app loads bundled `tkernel.img` (MAP_JIT dual-map, `allow-jit`) and evaluates one line via `(EVAL-LINE)`; Tools → FLOAD is Forth `INCLUDE`. Working directory seeds to the project folder. Startup runs `AUTOLOAD` (`Resources/AutoLoad/autoload.fth` INCLUDEs `extend-mac.fth`). CLI `build/w32z` remains the host kernel used to meta-compile; `build/w32z_img` COLD also AUTOLOADs then enters QUIT.
+- **Xcode project** `Win32ForthZ.xcodeproj`, scheme Win32ForthZ. App sources are `tkernel_load.c` + `tkernel_enter.s` (not `forth.s` / `kernel_host.c`). Copy `tkernel.img` from `build/` (rebuilds with `make test-meta` if `tkernel.fth` is newer). Sandbox off; JIT entitlements on. `ENABLE_USER_SCRIPT_SANDBOXING=NO`. `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer`.
+- Console smoke: `2 3 + .` on tkernel. Empty `DEPTH` is 0 (the TOS register is not an extra item). An extra `DROP` prints `stack underflow` and returns to `ok(0)>`.
 
 ### Host kernel additions (after the 0.1.0 console checkpoint)
 
@@ -70,10 +70,28 @@ Host kernel now has `DOES>`, compiling `."` / `S"`, `POSTPONE` / `SLITERAL`, `IN
 - `SAVE2` / `(INCLUDED)` copy the path onto the CPU stack. Image `SCRATCH` (0x800) is the outer interpreter’s RETC cell.
 - Doc: `Resources/Docs/META.md`.
 
+### Portable library, locals, and SEE (2026-12-15)
+
+`Resources/Library/` holds untrimmed Win32Forth 4.2 sources that FLOAD on tkernel. `extend-mac.fth` is the load list (no Win32 GUI, no x86 assembler, no `GENERIC.F`). `Resources/AutoLoad/autoload.fth` is one line:
+
+```
+INCLUDE Win32ForthZ/Resources/Library/extend-mac.fth
+```
+
+COLD and the Swift console interpret that file. The working directory must be the project folder. `make test-lib` INCLUDEs `extend-mac.fth` and exits 0. The image on disk stays kernel-only; the library compiles into the mmap at startup.
+
+- **Locals.** `{ }` / `PFIND` follow Fkernel. `make test-locals` (`Kernel/tlocals-test.fth`) fails 0. The stack leak of 512 was an extra `DUP` before `?UPPERCASE` in the ported `PFIND`, not original `PARMFIND`. Unknown words print `<name> is undefined` and do not leave 512. `?STACK` after `EXECUTE` prints `stack underflow` when `DEPTH` is negative.
+- **Pictured numbers.** Compat `#` `#S` `#>` stay single-cell. `.R` and `U.R` use `(UDIGITS)`, so they consume the value. `.WORD`'s `1 H.R` no longer leaves the number under the picture (that leftover was the `see words` bad access: the next `@` used a string cell as an address).
+- **SEE** (`Library/SEE.F`). `."` and `S"` compile `(SLIT)` plus a counted string; `."` also compiles the kernel `TYPE` CFA, because that `."` was defined before Compat `DEFER`s `TYPE`. `.SLIT` accepts both CFAs. A zero `&flit` is omitted with `[if]`, so a 0 token is not walked as a float. `DOOBJ` is 0; the object test is `DOOBJ AND`. `DOUSER` is `-1 CONSTANT`: there is no target USER runtime, and 0 would match the cell at image origin. `.USER` would then `EXECUTE` that CFA and jump to code offset 0 (signal 4). The debugger stops in `w32z_img_enter` (`tkernel_load.c` line 450), which is the call into the image, not the faulting Forth word.
+- **Tick.** Kernel `'` returned 0 on a miss, so `SEE` decompiled address 0 and hit that USER arm. Compat `'` (loaded before `SEE.F`) is `DEFINED 0=`, and on a miss it prints the name, `is undefined`, and `ABORT`.
+- **HIDDEN.** `.definition-class` is `INTERNAL`. From FORTH, `see .definition-class` prints `.DEFINITION-CLASS is undefined`. `hidden` then `see .definition-class` prints the colon body; `forth` restores the search order.
+- Checked at depth 0: `see words` (shows `." Displayed "` and `." words"`), `see see`, `see (see)` (`DEFER (SEE) IS` then `: ((SEE)) …`), `see dup` (`DUP IS CODE`), `see base`, `see type`.
+- **WORDS.** Temporary `WORDS` in `extend-mac.fth` takes an optional name (`W-CNT`, `(WLIST)`). Original `WORDS.F` stays in the tree untrimmed and is not included: compiling `: WORDS` aborts with `CONTEXT is undefined` after the inner `ELSE`. Locals and `DO` are not the cause. `ENVIRON.F` is not included (SIGSEGV when `INCLUDE` returns).
+
 ### Not yet
 
-- Win32Forth editor (WinEd/WinView). Generic OOP is in `Library/Class.fth` + `primhash.fth`. tkernel now has `DOES>`, `VOCABULARY`, `POSTPONE`, `ALLOCATE`; Class.fth still needs `((findm))`, primhash load, ivar CODE, unnestm, locals, FIND=msgFind. `GENERIC.F` / `wined.F` are Win32 HWND wrappers. A Mac `Generic-Window` can use a 32-bit NSView table id and keep Forth class/lifecycle methods; `Call`/GDI/controls/dialogs stay on Win32ForthWin. Doc: `Resources/Docs/CLASS.md`.
-- AutoLoad at startup. Strip remaining `w32z_img` loader debug prints.
+- Win32Forth editor (WinEd/WinView). Generic OOP is in `Library/Class.fth` + `primhash.fth`. tkernel now has `DOES>`, `VOCABULARY`, `POSTPONE`, `ALLOCATE`, and locals. Class.fth still needs `((findm))`, primhash load, ivar CODE, unnestm, and FIND=msgFind. `GENERIC.F` / `wined.F` are Win32 HWND wrappers. A Mac `Generic-Window` can use a 32-bit NSView table id and keep Forth class/lifecycle methods; `Call`/GDI/controls/dialogs stay on Win32ForthWin. Doc: `Resources/Docs/CLASS.md`.
+- `WORDS.F` (`CONTEXT is undefined` while compiling `: WORDS`). `ENVIRON.F` SIGSEGV at `INCLUDE` return. SEE still shows `CASE`/`OF` as `IF`/`ELSE` (Compat `OF` compiles `OVER = ?BRANCH`, not `_OF`). Strip remaining `w32z_img` loader debug prints.
 - Win32ForthWin (Windows ARM64 32-bit Forth), then x86 via the EditForthWin ARM→x86 translator. Do not start Win32ForthWin until the Mac kernel meta-compiles.
 
 ### Build
@@ -90,8 +108,11 @@ make test-meta
 make test-img
 make test-inc
 make test-does
+make test-locals
+make test-lib
+make test-eval
 xcodebuild -project Win32ForthZ.xcodeproj -scheme Win32ForthZ -configuration Debug -derivedDataPath DerivedData build
 open DerivedData/Build/Products/Debug/Win32ForthZ.app
 ```
 
-ANS Forth only as far as original Win32Forth already was. Next: a Mac editor host.
+ANS Forth only as far as original Win32Forth already was. Next: WORDS.F (`CONTEXT` while compiling `: WORDS`) and ENVIRON.F, then a Mac editor host.

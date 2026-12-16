@@ -108,10 +108,12 @@ struct ConsoleView: View {
         kernel.flushEmitNow()
         let cwd = FileManager.default.currentDirectoryPath
         isProgrammaticConsoleAppend = true
-        consoleText += "32-bit ITC Forth on Apple Silicon. CELL = 4.\n"
+        consoleText += "32-bit ITC Forth on Apple Silicon. CELL = 4. tkernel image.\n"
         consoleText += "Current directory: \(cwd)\n"
-        markProtectedThroughEndOfText()
         isProgrammaticConsoleAppend = false
+        _ = kernel.evaluate("AUTOLOAD", announceDone: false)
+        kernel.flushEmitNow()
+        markProtectedThroughEndOfText()
         appendPrompt()
         keepCursorVisible(followPrompt: true)
     }

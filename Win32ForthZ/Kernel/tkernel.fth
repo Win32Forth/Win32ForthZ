@@ -9,9 +9,12 @@
 \   0x80 HOST_EMIT  0x88 HOST_KEY  0x90 HOST_KEYQ  0x98 HOST_RETC
 \   0xA0 HOST_INCLUDED  0xB0 HOST_REFILL  0xB8 HOST_CLOSE
 \   0xC0 xt of (DODOES-GO)
+\   0xC8 WARM  0xD0 (EVAL-LINE)  0xD8 BYE
 \   0x100 DP  0x104 SDP  0x108 >IN  0x10C STATE  0x110 BASE
 \   0x11C CURRENT  0x120 CONTEXT (16 cells)  0x160 SOURCE-A  0x164 SOURCE-L
-\   0x174 VOC-LINK  0x184 SP0  0x188 RP0  0x200 POCKET  0x320 TIB
+\   0x168 DOUBLE?  0x16C DOUBLE-HI  0x174 VOC-LINK
+\   0x184 SP0  0x188 RP0  0x18C LP
+\   0x200 POCKET  0x320 TIB
 \ CODE starts at 0x1000.
 
 DECIMAL
@@ -83,6 +86,43 @@ LABEL DODOES
         BR      X1
         END-CODE
 
+\ W = LOCAL n CFA. PFA cell is the signed offset from LP.
+LABEL LOCAL@
+        STR     W20 , -4 [X22] !
+        LDR     W0 , 4 [X21]
+        LDR     W1 , 396 [X25]
+        ADD     W1 , W1 , W0
+        ADD     X0 , X25 , W1 , UXTW
+        LDR     W20 , [X0]
+        NEXT
+        END-CODE
+
+\ W = address of the LOCAL! cell in LOCAL n (offset is the previous cell).
+LABEL LOCAL!
+        SUB     X0 , X21 , # 4
+        LDR     W0 , [X0]
+        LDR     W1 , 396 [X25]
+        ADD     W1 , W1 , W0
+        ADD     X0 , X25 , W1 , UXTW
+        STR     W20 , [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+\ W = address of the LOCAL+! cell (offset is two cells back).
+LABEL LOCAL+!
+        SUB     X0 , X21 , # 8
+        LDR     W0 , [X0]
+        LDR     W1 , 396 [X25]
+        ADD     W1 , W1 , W0
+        ADD     X0 , X25 , W1 , UXTW
+        LDR     W2 , [X0]
+        ADD     W2 , W2 , W20
+        STR     W2 , [X0]
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
 256 CONSTANT DP
 260 CONSTANT SDP
 264 CONSTANT >IN
@@ -92,9 +132,12 @@ LABEL DODOES
 288 CONSTANT CONTEXT
 352 CONSTANT SOURCE-A
 356 CONSTANT SOURCE-L
+360 CONSTANT DOUBLE?
+364 CONSTANT DOUBLE-HI
 372 CONSTANT VOC-LINK
 388 CONSTANT SP0
 392 CONSTANT RP0
+396 CONSTANT LP
 512 CONSTANT POCKET
 800 CONSTANT TIB
 
@@ -107,6 +150,9 @@ ASSEMBLER DOVOC META RESOLVES <VOCABULARY>
 VOCABULARY FORTH
 ' FORTH >BODY 2 CELLS + CONSTANT FORTH-WORDLIST
 ASSEMBLER DODOES META CONSTANT (DODOES)
+ASSEMBLER LOCAL@ META CONSTANT (LOCAL@)
+ASSEMBLER LOCAL! META CONSTANT (LOCAL!)
+ASSEMBLER LOCAL+! META CONSTANT (LOCAL+!)
 
 CODE UNNEST
         LDR     W0 , [X23] , # 4
@@ -244,6 +290,24 @@ CODE (DO)
         NEXT
         END-CODE
 
+CODE (?DO)
+        LDR     W0 , [X19]
+        SUB     X1 , X19 , X25
+        ADD     X1 , X1 , W0 , SXTW
+        ADD     X19 , X19 , # 4
+        LDR     W2 , [X22] , # 4
+        CMP     W20 , W2
+        B.EQ    @@1
+        STR     W1 , -4 [X23] !
+        STR     W2 , -4 [X23] !
+        STR     W20 , -4 [X23] !
+        LDR     W20 , [X22] , # 4
+        NEXT
+@@1:    ADD     X19 , X25 , W1 , UXTW
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
 CODE (LOOP)
         LDR     W0 , [X23]
         ADD     W0 , W0 , # 1
@@ -255,6 +319,28 @@ CODE (LOOP)
         ADD     X19 , X19 , W0 , SXTW
         NEXT
 @@1:    ADD     X23 , X23 , # 12
+        ADD     X19 , X19 , # 4
+        NEXT
+        END-CODE
+
+CODE (+LOOP)
+        LDR     W1 , [X23]
+        MOV     W3 , W20
+        ADD     W2 , W1 , W20
+        STR     W2 , [X23]
+        LDR     W20 , [X22] , # 4
+        LDR     W4 , 4 [X23]
+        CMP     W3 , # 0
+        B.LT    @@1
+        CMP     W2 , W4
+        B.GE    @@3
+        B       @@2
+@@1:    CMP     W2 , W4
+        B.LE    @@3
+@@2:    LDR     W0 , [X19]
+        ADD     X19 , X19 , W0 , SXTW
+        NEXT
+@@3:    ADD     X23 , X23 , # 12
         ADD     X19 , X19 , # 4
         NEXT
         END-CODE
@@ -388,12 +474,78 @@ CODE IP!
         NEXT
         END-CODE
 
+\ Following 4 bytes: #uninit, #args, pad, pad. Locals live on RP.
+\ LP is origin-relative and points at the saved previous LP.
+CODE INIT-LOCALS
+        LDRB    W0 , [X19] , # 1
+        LDRB    W1 , [X19] , # 1
+        ADD     X19 , X19 , # 2
+        LDR     W2 , 396 [X25]
+        STR     W2 , -4 [X23] !
+        SUB     X2 , X23 , X25
+        STR     W2 , 396 [X25]
+        LSL     W0 , W0 , # 2
+        SUB     X23 , X23 , X0
+        CBZ     W1 , @@2
+@@1:    STR     W20 , -4 [X23] !
+        LDR     W20 , [X22] , # 4
+        SUB     W1 , W1 , # 1
+        CBNZ    W1 , @@1
+@@2:    NEXT
+        END-CODE
+
+CODE UNNESTP
+        LDR     W0 , 396 [X25]
+        ADD     X23 , X25 , W0 , UXTW
+        LDR     W0 , [X23] , # 4
+        STR     W0 , 396 [X25]
+        LDR     W0 , [X23] , # 4
+        ADD     X19 , X25 , W0 , UXTW
+        NEXT
+        END-CODE
+
+CODE _LOCALALLOCP
+        ADD     W0 , W20 , # 3
+        LSR     W0 , W0 , # 2
+        LSL     W0 , W0 , # 2
+        SUB     X23 , X23 , X0
+        SUB     X0 , X23 , X25
+        MOV     W20 , W0
+        NEXT
+        END-CODE
+
+CODE _LOCALALLOC
+        LDR     W2 , 396 [X25]
+        STR     W2 , -4 [X23] !
+        SUB     X2 , X23 , X25
+        STR     W2 , 396 [X25]
+        ADD     W0 , W20 , # 3
+        LSR     W0 , W0 , # 2
+        LSL     W0 , W0 , # 2
+        SUB     X23 , X23 , X0
+        SUB     X0 , X23 , X25
+        MOV     W20 , W0
+        NEXT
+        END-CODE
+
+\ (SP0-DSP)/4, then push that. TOS in x20 is not an extra cell, so
+\ DSP at SP0 is empty (0). Signed ASR so DSP past SP0 is negative.
 CODE DEPTH
-        STR     W20 , -4 [X22] !
         LDR     W0 , 388 [X25]
         ADD     X0 , X25 , W0 , UXTW
         SUB     X0 , X0 , X22
-        LSR     W20 , W0 , # 2
+        ASR     W0 , W0 , # 2
+        STR     W20 , -4 [X22] !
+        MOV     W20 , W0
+        NEXT
+        END-CODE
+
+\ Data stack only. Do not touch RSP: CATCH still has (EVAL-LINE)'s
+\ return IP, and wiping RP0 makes UNNEST BR 0. DSP=SP0 TOS=0 is empty.
+CODE RESET-STACKS
+        LDR     W0 , 388 [X25]
+        ADD     X22 , X25 , W0 , UXTW
+        MOV     W20 , # 0
         NEXT
         END-CODE
 
@@ -447,6 +599,26 @@ CODE CMOVE
 @@1:    CBZ     W2 , @@2
         LDRB    W3 , [X0] , # 1
         STRB    W3 , [X1] , # 1
+        SUB     W2 , W2 , # 1
+        B       @@1
+@@2:    NEXT
+        END-CODE
+
+\ Copy from the last byte so overlapping ALSO/PREVIOUS is safe.
+CODE CMOVE>
+        MOV     W2 , W20
+        LDR     W1 , [X22] , # 4
+        LDR     W0 , [X22] , # 4
+        LDR     W20 , [X22] , # 4
+        ADD     X0 , X25 , W0 , UXTW
+        ADD     X1 , X25 , W1 , UXTW
+        ADD     X0 , X0 , W2 , UXTW
+        ADD     X1 , X1 , W2 , UXTW
+@@1:    CBZ     W2 , @@2
+        SUB     X0 , X0 , # 1
+        SUB     X1 , X1 , # 1
+        LDRB    W3 , [X0]
+        STRB    W3 , [X1]
         SUB     W2 , W2 , # 1
         B       @@1
 @@2:    NEXT
@@ -621,6 +793,43 @@ CODE (S")
 : 2DROP  DROP DROP ;
 : 2DUP   OVER OVER ;
 : 2SWAP  ROT >R ROT R> ;
+
+CODE 2>R
+        LDR     W0 , [X22] , # 4
+        STR     W0 , -4 [X23] !
+        STR     W20 , -4 [X23] !
+        LDR     W20 , [X22] , # 4
+        NEXT
+        END-CODE
+
+CODE 2R>
+        STR     W20 , -4 [X22] !
+        LDR     W1 , [X23] , # 4
+        LDR     W0 , [X23] , # 4
+        STR     W0 , -4 [X22] !
+        MOV     W20 , W1
+        NEXT
+        END-CODE
+
+CODE 2R@
+        STR     W20 , -4 [X22] !
+        LDR     W1 , [X23]
+        LDR     W0 , 4 [X23]
+        STR     W0 , -4 [X22] !
+        MOV     W20 , W1
+        NEXT
+        END-CODE
+
+CODE DUP>R
+        STR     W20 , -4 [X23] !
+        NEXT
+        END-CODE
+
+CODE R>DROP
+        LDR     W0 , [X23] , # 4
+        NEXT
+        END-CODE
+
 : 2@     DUP @ SWAP CELL+ @ ;
 : 0<>    0= 0= ;
 : >      SWAP < ;
@@ -634,7 +843,24 @@ CODE (S")
 : /STRING  DUP >R - SWAP R> + SWAP ;
 : WITHIN  OVER - >R - R> U< ;
 : COUNT  DUP 1+ SWAP C@ ;
-: MOVE   CMOVE ;
+: MOVE  ( from to len -- )
+        DUP 0= IF DROP 2DROP EXIT THEN
+        >R 2DUP SWAP - R@ U< IF R> CMOVE> ELSE R> CMOVE THEN ;
+: PLACE  ( addr u dest -- )
+        2DUP C!  1+ SWAP CMOVE ;
+
+: COMPARE  ( a1 n1 a2 n2 -- n )
+        ROT DUP >R SWAP DUP >R SWAP MIN >R
+        BEGIN R@ WHILE
+                OVER C@ OVER C@ <> IF
+                        C@ SWAP C@ SWAP -
+                        R> DROP R> DROP R> DROP EXIT
+                THEN
+                1+ SWAP 1+ SWAP
+                R> 1- >R
+        REPEAT
+        2DROP R> DROP
+        R> R> SWAP - ;
 
 : WORD  ( delim -- pocket )
         DROP
@@ -708,17 +934,23 @@ CODE (S")
 
 VARIABLE SW-LFA
 
+\ LFA lives in SYS (SSEPARATION .. SDP). A smashed link is ended,
+\ not followed; MATCH of a garbage nfa can BR to non-code.
+: (SYS-LFA?)  ( lfa -- lfa f )
+        DUP 24 @ U< OVER SDP @ SWAP U< OR 0= ;
+
 : SEARCH-1WORDLIST  ( addr len thread-addr -- 0 | cfa flag )
         @ DUP 0= IF DROP 2DROP 0 EXIT THEN
         SW-LFA !
-        BEGIN SW-LFA @ WHILE
+        BEGIN SW-LFA @ DUP WHILE
+                (SYS-LFA?) 0= IF DROP 2DROP 0 EXIT THEN DROP
                 2DUP SW-LFA @ L>NAME MATCH
                 IF 2DROP SW-LFA @ L>NAME DUP NAME> SWAP C@ 128 AND
                    IF 1 ELSE -1 THEN EXIT
                 THEN
                 SW-LFA @ @ SW-LFA !
         REPEAT
-        2DROP 0 ;
+        DROP 2DROP 0 ;
 
 : VOC#THREADS  8 - @ ;
 
@@ -737,7 +969,7 @@ VARIABLE SW-LFA
 
 VARIABLE SPAN
 
-: FIND  ( str -- str 0 | cfa flag )
+: (FIND)  ( str -- str 0 | cfa flag )
         DUP C@ 0= IF 0 EXIT THEN
         ?UPPERCASE
         CONTEXT
@@ -751,25 +983,57 @@ VARIABLE SPAN
         REPEAT
         DROP 0 ;
 
+: FIND  (FIND) ;
+
 : DIGIT  ( c -- n )
         DUP [CHAR] 0 [CHAR] : WITHIN IF [CHAR] 0 - EXIT THEN
         DUP [CHAR] A [CHAR] [ WITHIN IF [CHAR] 7 - EXIT THEN
         DUP [CHAR] a [CHAR] { WITHIN IF [CHAR] W - EXIT THEN
         DROP -1 ;
 
-: NUMBER?  ( addr len -- n f )
-        DUP 0= IF 2DROP 0 0 EXIT THEN
-        OVER C@ [CHAR] - = DUP >R IF 1 /STRING THEN
-        DUP 0= IF R> DROP 2DROP 0 0 EXIT THEN
+: SCAN  ( addr len char -- addr' len' )
+        >R
+        BEGIN DUP WHILE
+                OVER C@ R@ = IF R> DROP EXIT THEN
+                1 /STRING
+        REPEAT R> DROP ;
+
+: DIGITS>N  ( addr len -- n f )
+        DUP 0= IF DROP DROP 0 0 EXIT THEN
         0 -ROT
         BEGIN DUP WHILE
                 OVER C@ DIGIT
-                DUP 0< IF DROP 2DROP DROP R> DROP 0 0 EXIT THEN
-                DUP BASE @ < 0= IF DROP 2DROP DROP R> DROP 0 0 EXIT THEN
+                DUP 0< IF DROP 2DROP DROP 0 0 EXIT THEN
+                DUP BASE @ < 0= IF DROP 2DROP DROP 0 0 EXIT THEN
                 >R ROT BASE @ * R> +  -ROT
                 1 /STRING
-        REPEAT
-        2DROP
+        REPEAT 2DROP -1 ;
+
+: NUMBER?  ( addr len -- n f )
+        0 DOUBLE? !  0 DOUBLE-HI !
+        DUP 0= IF 2DROP 0 0 EXIT THEN
+        OVER C@ [CHAR] - = DUP >R IF 1 /STRING THEN
+        BASE @ >R
+        DUP 3 = IF OVER C@ [CHAR] ' = IF
+                   OVER 2 + C@ [CHAR] ' = IF
+                DROP 1+ C@ R> BASE ! R> IF NEGATE THEN -1 EXIT THEN THEN THEN
+        DUP 1 > IF OVER C@ [CHAR] $ = IF 1 /STRING 16 BASE ! THEN THEN
+        DUP 1 > IF OVER C@ [CHAR] 0 = IF
+                   OVER 1+ C@ DUP [CHAR] X = SWAP [CHAR] x = OR IF
+                2 /STRING 16 BASE ! THEN THEN THEN
+        2DUP [CHAR] . SCAN DUP 1 > IF
+                -1 DOUBLE? !
+                2>R OVER OVER R@ - 2SWAP 2DROP
+                DIGITS>N 0= IF 2R> 2DROP R> BASE ! R> DROP 0 0 EXIT THEN
+                DOUBLE-HI !
+                2R> 1 /STRING DIGITS>N 0= IF
+                        R> BASE ! R> DROP 0 0 EXIT THEN
+                R> BASE ! R> IF NEGATE THEN -1 EXIT
+        THEN 2DROP
+        DUP IF 2DUP + 1- C@ [CHAR] . = IF 1- THEN THEN
+        DUP 0= IF R> BASE ! R> DROP 2DROP 0 0 EXIT THEN
+        DIGITS>N 0= IF R> BASE ! R> DROP 0 0 EXIT THEN
+        R> BASE !
         R> IF NEGATE THEN
         -1 ;
 
@@ -788,7 +1052,8 @@ VARIABLE SPAN
                 ELSE
                         DUP COUNT NUMBER?
                         IF NIP NUMBER,
-                        ELSE DROP COUNT TYPE SPACE [CHAR] ? EMIT CR EXIT
+                        ELSE 2DROP COUNT TYPE SPACE [CHAR] ? EMIT CR
+                             0 STATE ! EXIT
                         THEN
                 THEN
         REPEAT DROP ;
@@ -816,9 +1081,11 @@ VARIABLE LAST-LINK
 : THREAD  ( addr len -- 'thread )
         CURRENT @ >R  R@ VOC#THREADS #HASH  R> + ;
 
-: HEADER  ( -- )
+: "HEADER  ( addr len -- )
+        63 MIN
+        DUP POCKET C!  POCKET 1+ SWAP MOVE
+        POCKET ?UPPERCASE COUNT
         HALIGN ALIGN
-        BL WORD ?UPPERCASE COUNT
         -1 SYS-,
         DUP ALIGN-HEADER
         2DUP SYS-HERE SWAP MOVE
@@ -831,6 +1098,8 @@ VARIABLE LAST-LINK
         DUP @ SYS-HERE ROT !
         SYS-,
         HERE SYS-, ;
+
+: HEADER  ( -- )  BL WORD COUNT "HEADER ;
 
 \ Unlink/relink LAST on its hash thread (Win32Forth HIDE/REVEAL).
 : SMUDGE  LAST @ N>LINK @ LAST-LINK @ ! ;
@@ -857,8 +1126,21 @@ ASSEMBLER DODEFER META CONSTANT (DODEFER)
 : [CHAR]  CHAR (LIT) COMPILE, , ; IMMEDIATE
 
 : TO
-        ' >BODY
-        STATE @ IF (LIT) COMPILE, , ['] ! COMPILE, ELSE ! THEN ; IMMEDIATE
+        '
+        DUP @ (LOCAL@) =
+        IF >BODY CELL+
+           STATE @ IF COMPILE, ELSE EXECUTE THEN
+        ELSE >BODY
+           STATE @ IF (LIT) COMPILE, , ['] ! COMPILE, ELSE ! THEN
+        THEN ; IMMEDIATE
+: +TO
+        '
+        DUP @ (LOCAL@) =
+        IF >BODY CELL+ CELL+
+           STATE @ IF COMPILE, ELSE EXECUTE THEN
+        ELSE >BODY
+           STATE @ IF (LIT) COMPILE, , ['] +! COMPILE, ELSE +! THEN
+        THEN ; IMMEDIATE
 : IS
         ' >BODY
         STATE @ IF (LIT) COMPILE, , ['] ! COMPILE, ELSE ! THEN ; IMMEDIATE
@@ -866,6 +1148,156 @@ ASSEMBLER DODEFER META CONSTANT (DODEFER)
 : RECURSE  LAST @ NAME> COMPILE, ; IMMEDIATE
 
 : IMMEDIATE  LAST @ DUP C@ 128 OR SWAP C! ;
+
+VARIABLE HANDLER
+
+: CATCH  ( xt -- n )
+        LP @ >R
+        SP@ >R
+        HANDLER @ >R
+        RP@ HANDLER !
+        EXECUTE
+        R> HANDLER !
+        R> DROP
+        R> LP !
+        0 ;
+
+: THROW  ( n -- )
+        ?DUP 0= IF EXIT THEN
+        HANDLER @ DUP 0= IF DROP 0 STATE ! EXIT THEN
+        RP!
+        R> HANDLER !
+        R> SWAP >R
+        SP! DROP
+        R>
+        R> LP ! ;
+
+: ABORT  -1 THROW ;
+
+\ -------------------- Locals { }  (Win32Forth Fkernel.f) --------------------
+\ Runtime is ARM. Compiler text follows the original: INIT-LOCALS, LOCAL0..11,
+\ PARMLIST, { }, LOCALALLOC, LOCALALLOC:, PFIND. TO of a local plants LOCAL!.
+
+0 LOCAL LOCAL0
+1 LOCAL LOCAL1
+2 LOCAL LOCAL2
+3 LOCAL LOCAL3
+4 LOCAL LOCAL4
+5 LOCAL LOCAL5
+6 LOCAL LOCAL6
+7 LOCAL LOCAL7
+8 LOCAL LOCAL8
+9 LOCAL LOCAL9
+10 LOCAL LOCAL10
+11 LOCAL LOCAL11
+
+12 CONSTANT #-LOCALS
+63 CONSTANT NAME-MAX-CHARS
+260 CONSTANT MAXSTRING
+
+CREATE LOCAL-PTRS
+        ' LOCAL0 , ' LOCAL1 , ' LOCAL2 , ' LOCAL3 ,
+        ' LOCAL4 , ' LOCAL5 , ' LOCAL6 , ' LOCAL7 ,
+        ' LOCAL8 , ' LOCAL9 , ' LOCAL10 , ' LOCAL11 ,
+
+: >LOC  ( n -- cfa )  CELLS LOCAL-PTRS + @ ;
+
+CREATE PARMLIST  #-LOCALS 1+ NAME-MAX-CHARS 1+ * ALLOT
+
+VARIABLE PARMS
+VARIABLE INPARMS
+VARIABLE LOCFLG
+
+: PARMS-OFF  PARMS OFF ;
+
+: "FIRSTPARM  ( addr cnt -- )
+        NAME-MAX-CHARS MIN PARMLIST PLACE ;
+
+: ADDPARM  ( addr cnt -- )
+        PARMS @ 11 > IF ." Too many parameters" CR ABORT THEN
+        1 PARMS +!
+        2DUP "FIRSTPARM
+        NAME-MAX-CHARS MIN PARMLIST PARMS @
+        NAME-MAX-CHARS 1+ * + PLACE ;
+
+: PARMS,  ( -- )
+        ['] INIT-LOCALS COMPILE,
+        INPARMS @ DUP PARMS @ SWAP - C, C,  0 C, 0 C, ;
+
+: FIRSTCHR  ( addr cnt -- addr cnt chr )
+        OVER C@ ;
+
+: (LOCAL)  ( addr cnt -- )
+        DUP 0= IF 2DROP EXIT THEN
+        ADDPARM  INPARMS @ LOCFLG @ + INPARMS ! ;
+
+\ No ELSE: META T: ELSE 2SWAP with a nested IF plants a short branch.
+: (LOCAL?)  ( addr cnt -- )
+        FIRSTCHR 92 =
+        IF 0 LOCFLG ! 2DROP EXIT THEN
+        FIRSTCHR [CHAR] } =
+        IF ." Args missing" CR ABORT THEN
+        (LOCAL) ;
+
+: NEXTWORD  ( char -- adr flag )
+        BEGIN   DUP WORD DUP C@ 0=
+        WHILE   REFILL 0=
+                IF NIP 0 EXIT THEN
+                DROP
+        REPEAT  NIP -1 ;
+
+: ?COMP  STATE @ 0= IF ." compilation only" CR ABORT THEN ;
+
+\ Terminator } or -- 2DROPs the name. Nested ELSE is in (LOCAL?),
+\ not here: META T: ELSE 2SWAP would steal this word's IF marks.
+: {     ( -- )
+        ?COMP
+        PARMS @ IF ." Locals may be defined only once per definition." CR ABORT THEN
+        0 INPARMS !
+        1 LOCFLG !
+        BEGIN   BL NEXTWORD 0=
+                IF ." EOF in locals" CR ABORT THEN
+                ?UPPERCASE COUNT
+                FIRSTCHR [CHAR] } =
+                IF      2DROP PARMS @ IF PARMS, THEN EXIT THEN
+                FIRSTCHR [CHAR] - =
+                IF      2DROP PARMS @ IF PARMS, THEN
+                        BEGIN   BL NEXTWORD 0=
+                                IF ." Args missing brace" CR ABORT THEN
+                                COUNT FIRSTCHR [CHAR] } = NIP NIP
+                        UNTIL EXIT THEN
+                (LOCAL?)
+        AGAIN
+        ; IMMEDIATE
+
+: LOCALALLOC  ( n1 -- a1 )
+        ?COMP
+        PARMS @
+        IF      ['] _LOCALALLOCP COMPILE,
+        ELSE    -1 PARMS !
+                ['] _LOCALALLOC COMPILE,
+        THEN    ; IMMEDIATE
+
+: LOCALALLOC:  ( n1 -<name>- )
+        ?COMP
+        ['] LOCALALLOC EXECUTE  ['] TO EXECUTE ; IMMEDIATE
+
+\ Fkernel.f PFIND. No DO: META T: DO plants a leave cell.
+\ FALSE stays under the slot index, so a miss is (addr 0).
+\ Do not DUP before ?UPPERCASE — that left a second POCKET (512).
+: PFIND  ( addr -- addr 0 | cfa flag )
+        0
+        STATE @ 0=  PARMS @ 1 < OR IF EXIT THEN
+        SWAP ?UPPERCASE SWAP
+        OVER COUNT "FIRSTPARM
+        1 BEGIN
+                DUP PARMS @ 1+ < 0=
+                IF DROP EXIT THEN
+                DUP NAME-MAX-CHARS 1+ * PARMLIST + COUNT
+                PARMLIST COUNT COMPARE 0=
+                IF PARMS @ SWAP - >R 2DROP R> >LOC -1 EXIT THEN
+                1+
+        AGAIN ;
 
 : CHAR+  1+ ;
 : SOURCE  SOURCE-A @ SOURCE-L @ ;
@@ -884,16 +1316,16 @@ ASSEMBLER DODEFER META CONSTANT (DODEFER)
                 IF NIP NIP UNLOOP EXIT THEN
         LOOP 2DROP 0 ;
 
+\ Walk VOC-LINK, not CONTEXT. ONLY erases CONTEXT before ROOT (DOES>)
+\ runs, and original _>NAME searches every vocabulary.
 : NFA-FROM-CFA  ( cfa -- nfa | 0 )
-        CONTEXT
-        16 0 DO
-                DUP @ ?DUP IF
-                        >R OVER R> NFA-IN-WID ?DUP
-                        IF NIP NIP UNLOOP EXIT THEN
+        VOC-LINK @
+        BEGIN DUP WHILE
+                OVER OVER 4 + NFA-IN-WID ?DUP IF
+                        >R 2DROP R> EXIT
                 THEN
-                CELL+
-        LOOP DROP
-        DUP CURRENT @ NFA-IN-WID ?DUP IF NIP EXIT THEN
+                @
+        REPEAT DROP
         DUP FORTH-WORDLIST NFA-IN-WID ?DUP IF NIP EXIT THEN
         DROP 0 ;
 
@@ -908,21 +1340,10 @@ ASSEMBLER DODEFER META CONSTANT (DODEFER)
 
 : DOES>  ['] (DOES) COMPILE, ; IMMEDIATE
 
-: PARSE  ( delim -- addr u )
-        >R
-        SOURCE-A @ >IN @ +  0
-        BEGIN
-                >IN @ SOURCE-L @ <
-        WHILE
-                SOURCE-A @ >IN @ + C@
-                1 >IN +!
-                R@ = IF R> DROP EXIT THEN
-                1+
-        REPEAT
-        R> DROP ;
-
-: PLACE  ( addr u dest -- )
-        2DUP C!  1+ SWAP CMOVE ;
+: PARSE  ( char -- addr len )
+        >R SOURCE >IN @ /STRING
+        2DUP R> SCAN NIP -
+        DUP 1+ >IN +! ;
 
 : +PLACE  ( addr u dest -- )
         >R
@@ -945,6 +1366,14 @@ ASSEMBLER DODEFER META CONSTANT (DODEFER)
         ['] (SLIT) COMPILE,  DUP C,  HERE SWAP DUP ALLOT MOVE  ALIGN ;
 : ."  34 PARSE STATE @ IF (SLIT,) ['] TYPE COMPILE, ELSE TYPE THEN ; IMMEDIATE
 : S"  34 PARSE STATE @ IF (SLIT,) THEN ; IMMEDIATE
+: .(  41 PARSE TYPE ; IMMEDIATE
+
+: (ABORT")  ( f -- )
+        R> COUNT ROT IF TYPE CR ABORT THEN + 1+ ALIGNED >R ;
+: ABORT"  ( -- )
+        34 PARSE
+        STATE @ IF ['] (ABORT") COMPILE, DUP C, HERE SWAP DUP ALLOT MOVE 0 C, ALIGN
+        ELSE ROT IF TYPE CR ABORT ELSE 2DROP THEN THEN ; IMMEDIATE
 
 : GET-CURRENT  CURRENT @ ;
 : SET-CURRENT  CURRENT ! ;
@@ -953,9 +1382,10 @@ ASSEMBLER DODEFER META CONSTANT (DODEFER)
         HERE OVER @ , SWAP ! ;
 
 : #WORDLIST  ( n -- wid )
-        DUP ,
+        1 MAX 511 MIN DUP ,
         VOC-LINK LINK,
-        HERE SWAP CELLS DUP ALLOT 0 FILL ;
+        HERE DUP>R OVER CELLS ALLOT
+        SWAP CELLS 0 FILL R> ;
 
 : WORDLIST  ( -- wid )  157 #WORDLIST ;
 
@@ -983,33 +1413,15 @@ VARIABLE HEAP-PTR
         ALIGNED HEAP-PTR @ SWAP OVER + HEAP-PTR ! 0 ;
 : FREE  ( addr -- ior )  DROP 0 ;
 
-VARIABLE HANDLER
-
-: CATCH  ( xt -- n )
-        SP@ >R
-        HANDLER @ >R
-        RP@ HANDLER !
-        EXECUTE
-        R> HANDLER !
-        R> DROP
-        0 ;
-
-: THROW  ( n -- )
-        ?DUP 0= IF EXIT THEN
-        HANDLER @ DUP 0= IF DROP 0 STATE ! EXIT THEN
-        RP!
-        R> HANDLER !
-        R> SWAP >R
-        SP! DROP
-        R> ;
-
-: ABORT  -1 THROW ;
-
 : ]  -1 STATE ! ;
 : [   0 STATE ! ; IMMEDIATE
 
-: :  HEADER SMUDGE (DOCOL) , ] ;
-: ;  (UNNEST) , REVEAL  0 STATE ! ; IMMEDIATE
+: :  PARMS-OFF  HEADER SMUDGE (DOCOL) , ] ;
+: ;  PARMS @ IF ['] UNNESTP ELSE ['] UNNEST THEN COMPILE,
+     REVEAL  0 STATE !  PARMS-OFF ; IMMEDIATE
+
+: EXIT
+        PARMS @ IF ['] UNNESTP ELSE ['] UNNEST THEN COMPILE, ; IMMEDIATE
 
 : IF     ['] ?BRANCH COMPILE,  HERE  0 , ; IMMEDIATE
 : THEN   HERE OVER - SWAP ! ; IMMEDIATE
@@ -1022,7 +1434,9 @@ VARIABLE HANDLER
 : REPEAT ['] BRANCH  COMPILE,  HERE - ,  HERE OVER - SWAP ! ; IMMEDIATE
 
 : DO     ['] (DO)   COMPILE,  HERE  0 , ; IMMEDIATE
+: ?DO    ['] (?DO)  COMPILE,  HERE  0 , ; IMMEDIATE
 : LOOP   ['] (LOOP) COMPILE,  DUP 4 + HERE - ,  HERE OVER - SWAP ! ; IMMEDIATE
+: +LOOP  ['] (+LOOP) COMPILE, DUP 4 + HERE - ,  HERE OVER - SWAP ! ; IMMEDIATE
 
 : \  SOURCE-L @ >IN ! ; IMMEDIATE
 : (
@@ -1032,6 +1446,61 @@ VARIABLE HANDLER
                 1 >IN +!
                 [CHAR] ) =
         UNTIL ; IMMEDIATE
+
+\ Fkernel.f PARMFIND without FIND-BUFFER (WORD is already in POCKET)
+\ and without DUP>R NIP DROP R>, which drops the string on a miss.
+: FIND  ( str -- str 0 | cfa flag )
+        PARMS @ 1 < STATE @ 0= OR IF (FIND) EXIT THEN
+        PFIND ?DUP 0= IF (FIND) THEN ;
+
+: '  BL WORD FIND 0= IF DROP 0 THEN ;
+: [']  ' (LIT) COMPILE, , ; IMMEDIATE
+
+: TO
+        '
+        DUP @ (LOCAL@) =
+        IF >BODY CELL+
+           STATE @ IF COMPILE, ELSE EXECUTE THEN
+        ELSE >BODY
+           STATE @ IF (LIT) COMPILE, , ['] ! COMPILE, ELSE ! THEN
+        THEN ; IMMEDIATE
+: +TO
+        '
+        DUP @ (LOCAL@) =
+        IF >BODY CELL+ CELL+
+           STATE @ IF COMPILE, ELSE EXECUTE THEN
+        ELSE >BODY
+           STATE @ IF (LIT) COMPILE, , ['] +! COMPILE, ELSE +! THEN
+        THEN ; IMMEDIATE
+
+: LOCALALLOC:  ( n1 -<name>- )
+        ?COMP
+        ['] LOCALALLOC EXECUTE  ['] TO EXECUTE ; IMMEDIATE
+
+\ ABORT" is target-IMMEDIATE; the metacompiler would MAKE-CODE it and
+\ then interpret the message. S" / ." are TRANSITION words.
+: ?STACK  ( -- )
+        DEPTH 0< IF S" stack underflow" TYPE CR ABORT THEN ;
+
+: INTERPRET
+        BEGIN
+                BL WORD DUP C@
+        WHILE
+                FIND ?DUP
+                IF
+                        STATE @ =
+                        IF COMPILE, ELSE EXECUTE ?STACK THEN
+                ELSE
+                        DUP COUNT NUMBER?
+                        IF NIP
+                           DOUBLE? @ IF DOUBLE-HI @ THEN
+                           NUMBER,
+                        ELSE 2DROP COUNT TYPE SPACE
+                             S" is undefined" TYPE CR
+                             0 STATE ! ABORT
+                        THEN
+                THEN
+        REPEAT DROP ;
 
 : (INC-LOOP)
         BEGIN REFILL WHILE INTERPRET REPEAT ;
@@ -1053,11 +1522,17 @@ VARIABLE WCOL
 
 : WORDS  ( -- )
         0 WCOL ! CR
-        CONTEXT @ DUP VOC#THREADS 0
+        CONTEXT @ DUP VOC#THREADS
+        DUP 1 512 WITHIN 0= IF 2DROP CR EXIT THEN
+        0
         DO
                 DUP I CELLS +
                 BEGIN @ DUP WHILE
-                        DUP L>NAME .ID
+                        (SYS-LFA?) 0= IF DROP 0
+                        ELSE DUP L>NAME
+                             DUP C@ 63 AND 1 32 WITHIN
+                             IF .ID ELSE 2DROP 0 THEN
+                        THEN
                 REPEAT DROP
         LOOP DROP CR ;
 
@@ -1097,21 +1572,45 @@ VARIABLE WCOL
 
 : COUNTER  0 5 0 DO 1+ LOOP ;
 
+\ One-line eval for the Swift console / w32z_eval. CATCH INTERPRET, then
+\ UNNEST to SCRATCH (BYE) so HOST_RETC returns to C. ABORT (-1) is silent
+\ extra text (ABORT" already printed). COLD uses (QUIT-LOOP) for CLI KEY.
+: (EVAL-LINE)
+        ['] INTERPRET CATCH
+        ?DUP IF DUP 1+ IF ." err " . CR THEN 0 STATE ! RESET-STACKS THEN ;
+
+: AUTOLOAD
+        S" Win32ForthZ/Resources/AutoLoad/autoload.fth" INCLUDED ;
+
+: WARM
+        10 BASE !
+        0 STATE !
+        0 LP !
+        262144 HEAP-PTR ! ;
+
+\ App / typed QUIT: empty the stacks and ABORT back to CATCH so eval
+\ returns. Do not QUERY — KEY is a trampoline and that loop never UNNESTs.
 : QUIT
+        0 STATE !
+        0 LP !
+        RESET-STACKS
+        ABORT ;
+
+: (QUIT-LOOP)
         BEGIN
                 0 HANDLER !
                 CR QUERY
                 ['] INTERPRET CATCH
-                ?DUP IF ." err " . CR 0 STATE ! THEN
-                STATE @ 0= IF SPACE ." ok" THEN
+                ?DUP
+                IF DUP 1+ IF ." err " . CR THEN 0 STATE ! RESET-STACKS
+                ELSE STATE @ 0= IF SPACE ." ok" THEN THEN
         AGAIN ;
 
 : COLD
-        10 BASE !
-        0 STATE !
-        262144 HEAP-PTR !
+        WARM
         ." Win32ForthZ tkernel" CR
-        QUIT ;
+        AUTOLOAD
+        (QUIT-LOOP) ;
 
 ' (S") RESOLVES <(S")>
 ' (.") RESOLVES <(.")>
@@ -1125,6 +1624,7 @@ HERE-T DP !-T
 HERE-H SDP !-T
 10 BASE !-T
 0 STATE !-T
+0 LP !-T
 TIB SOURCE-A !-T
 0 SOURCE-L !-T
 0 >IN !-T
@@ -1139,6 +1639,9 @@ DROP
 
 ' COLD ORIGIN 28 + !-T
 ' (DODOES-GO) ORIGIN 192 + !-T
+' WARM ORIGIN 200 + !-T
+' (EVAL-LINE) ORIGIN 208 + !-T
+' BYE ORIGIN 216 + !-T
 262144 ' HEAP-PTR >BODY !-T
 
 CR ." Target HERE-T: " HERE-T ORIGIN - . CR

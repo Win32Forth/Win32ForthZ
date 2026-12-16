@@ -15,6 +15,9 @@ import AppKit
 @_silgen_name("kernel_init")
 private func kernel_init() -> Int32
 
+@_silgen_name("kernel_init_path")
+private func kernel_init_path(_ path: UnsafePointer<CChar>?) -> Int32
+
 @_silgen_name("kernel_eval")
 private func kernel_eval(_ line: UnsafePointer<CChar>?, _ n: Int) -> Int32
 
@@ -58,7 +61,7 @@ final class KernelBridge {
         kernel_set_emit(KernelBridge.emitTrampoline)
         kernel_set_key(KernelBridge.keyTrampoline)
         kernel_set_key_q(KernelBridge.keyQTrampoline)
-        let r = kernel_init()
+        let r = bootKernel()
         didInit = (r == 0)
         if !didInit {
             pendingEmit += "? kernel_init failed (\(r))\n"
@@ -114,22 +117,25 @@ final class KernelBridge {
         return status
     }
 
-    /// Load a Forth source file, one line at a time (STATE persists across lines).
+    /// FLOAD via tkernel INCLUDE (nested files, STATE, CATCH).
     func loadFile(_ url: URL) {
-        do {
-            let text = try String(contentsOf: url, encoding: .utf8)
-            handleEmitString("Loading \(url.lastPathComponent)\n")
-            for raw in text.components(separatedBy: .newlines) {
-                let line = raw.trimmingCharacters(in: .whitespaces)
-                if line.isEmpty { continue }
-                _ = evaluate(line, announceDone: false)
-            }
-            handleEmitString("Loaded \(url.lastPathComponent)\n")
-        } catch {
-            handleEmitString("? FLOAD \(url.lastPathComponent): \(error.localizedDescription)\n")
-        }
+        handleEmitString("Loading \(url.lastPathComponent)\n")
+        _ = evaluate("INCLUDE \(url.path)", announceDone: false)
         flushEmitNow()
         onCommandLineDone?()
+    }
+
+    /// Load bundled tkernel.img (MAP_JIT dual-map). Fallback: project build/.
+    private func bootKernel() -> Int32 {
+        if let url = Bundle.main.url(forResource: "tkernel", withExtension: "img") {
+            return url.path.withCString { kernel_init_path($0) }
+        }
+        let fallback = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent("Documents/XCodeProjects/Win32ForthZ/build/tkernel.img")
+        if FileManager.default.fileExists(atPath: fallback.path) {
+            return fallback.path.withCString { kernel_init_path($0) }
+        }
+        return kernel_init()
     }
 
     func handleEmitString(_ s: String) {
@@ -177,7 +183,6 @@ final class KernelBridge {
         guard let scalar = UnicodeScalar(u) else { return }
         emitLock.lock()
         pendingEmit.append(Character(scalar))
-        scheduleFlushLocked()
         emitLock.unlock()
     }
 

@@ -16,6 +16,7 @@ extern "C" {
 #endif
 
 int kernel_init(void);
+int kernel_init_path(const char *path);
 int kernel_eval(const char *line, size_t n);
 int kernel_data_depth(void);
 

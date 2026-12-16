@@ -314,7 +314,10 @@ FORTH VARIABLE T-IN META
                 IF      EXECUTE
                 ELSE    COUNT NUMBER?
                         IF      [TRANSITION] LITERAL
-                        ELSE    DROP T-IN @ >IN !
+                        ELSE    2DROP
+                                T-IN @ >IN !
+                                BL WORD COUNT TYPE SPACE ." ?" CR
+                                T-IN @ >IN !
                                 UNDEFINED
                         THEN
                 THEN
@@ -323,7 +326,15 @@ FORTH VARIABLE T-IN META
 
 T: [   IN-META   STATE-T OFF   T;
 T: ;   [TARGET] UNNEST   [TRANSITION] [   T;
+T: EXIT  [TARGET] UNNEST   T;
 T: DOES>  [TARGET] (DOES)  T;
+
+: LOCAL  ( n -- )
+        TARGET-CREATE
+        [LABEL] LOCAL@  ,-T
+        1+ -4 * ,-T
+        [LABEL] LOCAL!  ,-T
+        [LABEL] LOCAL+! ,-T  ;
 
 : '            'T >BODY @   ;
 : ,           ,-T ;
