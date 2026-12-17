@@ -898,7 +898,11 @@ create x.buf name-max-chars 1+ allot
 \ 2. Forth Dictionary (full search order)
 \ 3. If word ends in ":" treat it as a selector
 
+\ A miss used to leave FIND-BUFFER+1. INTERPRET does COUNT on that
+\ address, so the first character became the length. Keep the caller's
+\ counted string instead. The search body is unchanged.
 : msgFind       ( addr -- addr false | cfa true )
+                dup >r
                 dup count find-buffer place
                 find-buffer ?uppercase
                 PFIND ?dup 0=
@@ -908,7 +912,8 @@ create x.buf name-max-chars 1+ allot
                 then    dup>r
                 if      nip
                 else    drop
-                then    r> ;
+                then    r>
+                dup 0= if drop drop r> 0 else r> drop then ;
 
 ' msgfind is find
 

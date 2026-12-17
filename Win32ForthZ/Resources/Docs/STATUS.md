@@ -1,6 +1,6 @@
 # Win32ForthZ development status
 
-**Current:** **0.6.0** (build **4**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, a circular kernel build, `APPSAVE`, original `WORDS`, classes, and `ENVIRONMENT?`. `make test-circle` checks that three successive images match.  
+**Current:** **0.6.1** (build **5**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, a circular kernel build, `APPSAVE`, original `WORDS`, classes, and `ENVIRONMENT?`. On the Windows ARM64 host, startup also loads `CHDIR`, `DIR`, `EDIT`, and the ANSI file words. The Mac dictionary skips that file. `make test-circle` checks that three successive images match.  
 **Last updated:** 2026-12-16
 
 This file is `Win32ForthZ/Resources/Docs/STATUS.md`. In the Xcode project navigator it is **Win32ForthZ → Resources → Docs → STATUS.md**. `README.md` is the first item in the project navigator.
@@ -11,10 +11,41 @@ Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Wi
 **Console header stamp** (`App/ConsoleView.swift` `banner`):
 
 ```text
-=== Win32ForthZ 0.6.0 === Dec 16, 2026 11:17 AM ===
+=== Win32ForthZ 0.6.1 === Dec 16, 2026 8:26 PM ===
 ```
 
 ---
+
+## v0.6.1 — Windows directory, files, and EDIT
+
+**Version strings:** marketing **0.6.1**, build **5**. Bundle `com.win32forth.Win32ForthZ`, team `X5YCJL3LJ8`.
+
+**Release:** none. No DMG and no GitHub release for this checkpoint. The published disk image is still `Win32ForthZ-0.5.1.dmg`.
+
+The kernel image is unchanged. This version does not remeta. `build/tkernel.img` stays 32976 bytes. The Mac dictionary does not gain `DIR`, `CHDIR`, or `EDIT`.
+
+### Windows host words
+
+Win32ForthWin plants a 64-byte code stub at origin `$190` and a function pointer at `$1D8`. Those bytes sit in the header gap before `POCKET` (`$200`). `extend-mac.fth` includes `Resources/Library/files-win.fth` only when `$190 @` is nonzero. The Mac loader leaves that cell 0, so COLD on the Mac skips the file. The Windows loader plants the stub before COLD, including inside a program saved by `APPSAVE`.
+
+`files-win.fth` uses the same names as the old Win32 `Call` words. `ANSFILE.F`, `REGISTRY.F`, `Utils.f`, and `wined.F` are not loaded.
+
+- `CHDIR` and `CD` take an optional directory. They print `Current directory:`.
+- `DIR` takes an optional name. An empty name is `*.*`. A directory name lists that directory. The length is passed with the address, because `PLACE` updates the count and does not write a new null.
+- `EDIT name` opens a window in the Windows host. Save writes the file. Close asks when the text has changed. A missing file starts empty, and Save creates it. An empty name prints `EDIT needs a filename`. A directory is refused. `wined.F` stays in the archive.
+- `OPEN-FILE`, `CREATE-FILE`, `CLOSE-FILE`, `READ-FILE`, `WRITE-FILE`, `READ-LINE`, `WRITE-LINE`, `FILE-POSITION`, `REPOSITION-FILE`, `FILE-SIZE`, `FILE-STATUS`, `FLUSH-FILE`, `RESIZE-FILE`, `DELETE-FILE`, `RENAME-FILE`, and `FILE-APPEND` use small integer file ids. `R/O`, `W/O`, `R/W`, and `BIN` match the old names. A handle is never a file id.
+
+A program saved before these words existed does not contain them. COLD `w32fwin.exe` and `APPSAVE` again.
+
+The Xcode Copy Library step copies `files-win.fth` into the Mac app bundle with the rest of the Library folder. Startup still does not include it there.
+
+### Class search
+
+`msgFind` in `Class.fth` keeps the caller's counted string on a miss. A miss used to leave `FIND-BUFFER+1`. `INTERPRET` does `COUNT` on that address, so the first character became the length. The search body is unchanged. This runs on the Mac and on Windows.
+
+### Still out
+
+Portable `Utils.f` words, `FLOAT.F`, an ARM64 disassembler, and the x64 Windows host are not in this version. `LINEEDIT.F` stays out.
 
 ## v0.6.0 — WORDS, classes, and ENVIRONMENT
 
@@ -173,8 +204,7 @@ COLD and the Swift console interpret that file. The working directory must be th
 ### Not yet
 
 - **Next library, same words as Win32Forth.** Keep the original names and stack effects. INCLUDE an original file when it is high-level Forth. Do not INCLUDE a file whose bodies are Win32 `Call`. Leave those originals untrimmed in the archive, and provide the same words on the Mac host.
-  - `DIR` is `ANSFILE.F` (`dir ( -<name>- )`, default mask `*.*`). The file is Win32 `CreateFile` / `FindFirstFile`. It does not FLOAD on ARM64. The Mac `DIR` keeps that stack picture.
-  - `CHDIR` and synonym `CD` are `REGISTRY.F` (`current-dir$`, `$current-dir!`, then `GetCurrentDirectory` / `SetCurrentDirectory`). The rest of that file is the registry. Do not FLOAD it. The Mac `CHDIR` keeps `( -<optional_new_directory>- )` and prints `Current directory:`.
+  - `DIR`, `CHDIR`, and `CD` on Windows are `files-win.fth`. See v0.6.1. The Mac dictionary still does not define them. Tools → CHDIR in the Mac app is the Swift console, not a Forth word. `ANSFILE.F` and `REGISTRY.F` stay untrimmed.
   - Typed `FLOAD` is already `: FLOAD INCLUDE ;` in tkernel. Original `Fkernel.f` `FLOAD` is `BL WORD COUNT INCLUDED`, and `DEFEXT$` is `F`. The host opener tries the name as given, then `.f`, then `.F`, when the last path component has no dot. `FLOAD Win32ForthZ/Resources/Library/Version` opens `Version.f`. `"OPEN` / `n"open` in `Utils.f` add the Forth path search. That path search is not on the Mac yet.
   - `DBGSRC1.F`, `Debug.f`, and `KEYBOARD.F` are included from `extend-mac.fth` unchanged. `LINEEDIT.F` is not: the console is Swift, so the Forth line editor stays in the archive.
   - `Debug.f` `colon?` compares a code field with `['] HEX @`. `code?` is `DUP @ SWAP CELL+ =`, which is true only when machine code sits in the parameter field. ARM64 code fields hold an offset from the code origin, so `code?` does not see CODE words as code. The file still loads. Fkernel names the debugger ticks (`'EXIT`, `EXITP`, `_EXIT`, `EXITM`, `&LOCAL`, `+OV?`) are supplied in `extend-mac.fth` / `Compat.fth` under those same names.
@@ -184,7 +214,7 @@ COLD and the Swift console interpret that file. The working directory must be th
 - Win32Forth editor (WinEd/WinView). `GENERIC.F` / `wined.F` are Win32 HWND wrappers. A Mac `Generic-Window` can use a 32-bit NSView table id and keep Forth class/lifecycle methods; `Call`/GDI/controls/dialogs stay on Win32ForthWin. Doc: `Resources/Docs/CLASS.md`.
 - `FLOAT.F` is in the tree and is not included (x86 FPU). SEE still shows `CASE`/`OF` as `IF`/`ELSE` (Compat `OF` compiles `OVER = ?BRANCH`, not `_OF`). Strip remaining `w32z_img` loader debug prints.
 - Of the 54 files `EXTEND.F` loads, 22 run from `extend-mac.fth`: Version, Primutil, Nforget, Pointer, DBGSRC1, Dthread, Order, Module, Ctype, Interpif, Transit, Fcases, Assert, Primhash, SEE, Debug, Build, Later, Keyboard, Words, Class, Environ. `START-STOP.F` also loads; it is not in that list of 54. `Class-mac.fth` is the Mac bodies for `Class.fth`. `FLOAT.F` does not load. The rest are not loaded: `LINEEDIT.F` (Swift console), `ANSFILE.F`, `Utils.f`, `DBGSRC2.F` (needs the file words), registry and file mapping, the x86 assembler and disassembler, and the Win32 window classes. `Fkernel.f` and `wined.F` are not loaded. The archive also holds demos and help that `EXTEND.F` never loads. `BLOCK.F`, `Hyper.f`, and `dfc.F` have no Win32 `Call`, and they need `OPEN-FILE` / `READ-FILE` before they can FLOAD.
-- Win32ForthWin (Windows ARM64 32-bit Forth), then x86 via the EditForthWin ARM→x86 translator. Do not start Win32ForthWin until the Mac kernel meta-compiles.
+- Win32ForthWin ARM64 console runs this image. `CHDIR`, `DIR`, `EDIT`, and the ANSI file words are host words (v0.6.1). The x64 host is not started.
 
 ### Build
 
@@ -207,4 +237,4 @@ xcodebuild -project Win32ForthZ.xcodeproj -scheme Win32ForthZ -configuration Deb
 open DerivedData/Build/Products/Debug/Win32ForthZ.app
 ```
 
-ANS Forth only as far as original Win32Forth already was. Next: the same Win32Forth words on ARM64 (`CHDIR`/`CD`, `DIR`, then the portable part of `Utils.f`), then an ARM64 disassembler. `LINEEDIT.F` and `FLOAT.F` stay out. Win32 `Call` files and the x86 assembler stay in the archive.
+ANS Forth only as far as original Win32Forth already was. Next: the portable part of `Utils.f`, then an ARM64 disassembler. `CHDIR`, `CD`, and `DIR` already run on the Windows host (v0.6.1). `LINEEDIT.F` and `FLOAT.F` stay out. Win32 `Call` files and the x86 assembler stay in the archive. The x64 Windows host is not started.

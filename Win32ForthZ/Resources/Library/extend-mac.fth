@@ -43,4 +43,10 @@ INCLUDE Win32ForthZ/Resources/Library/Class.fth
 INCLUDE Win32ForthZ/Resources/Library/ENVIRON.F
 RESET-STACKS
 
+\ The Windows loader plants a code stub at origin $190. On the Mac
+\ that cell stays 0, so this include does not run there.
+$190 @ 0<> [IF]
+INCLUDE Win32ForthZ/Resources/Library/files-win.fth
+[THEN]
+
 CR .( extend-mac loaded) CR
