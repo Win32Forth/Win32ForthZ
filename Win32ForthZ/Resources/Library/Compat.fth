@@ -192,8 +192,11 @@ VARIABLE HLD
 : APP-HERE   HERE ;
 : APP-ALLOT  ALLOT ;
 : VEC-ALLOT  ALLOT ;
-: &ORIGIN    0 ;
-: SYS-ORIGIN  24 @ ;
+\ &ORIGIN and &SYS-SEPARATION are kernel address constants.
+\ Original SYS-ORIGIN is the physical origin plus the head split.
+\ Here the origin cell is 0, so this is the head area.
+: SYS-ORIGIN ( -- a1 )
+        &ORIGIN @ &SYS-SEPARATION @ + ;
 : DODEFER    (DODEFER) ;
 : DOCOL      (DOCOL) ;
 : DOVAR      (DOVAR) ;
@@ -454,9 +457,9 @@ VARIABLE &HINST            0 &HINST !
 VARIABLE &CMDLEN           0 , 0 ,
 VARIABLE &HCON             0 &HCON !
 VARIABLE &EXCEPT           0 &EXCEPT !
-VARIABLE &APP-SIZE         8 @ &APP-SIZE !
-VARIABLE &SYS-SIZE         16 @ &SYS-SIZE !
-VARIABLE &SYS-SEPARATION   24 @ &SYS-SEPARATION !
+\ &APP-SIZE, &SYS-SIZE, and &SYS-SEPARATION are kernel address
+\ constants (the cells themselves). Do not copy them into variables:
+\ that hides the address and makes ! update a private cell.
 CREATE &PROGNAM  MAX-PATH ALLOT  0 &PROGNAM C!
 
 : APPINST   &HINST @ ;

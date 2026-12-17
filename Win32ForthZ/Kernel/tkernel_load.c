@@ -45,6 +45,15 @@ extern char **environ;
 #endif
 
 #define MAGICN          26350037u
+/* Image header. Same addresses as the Forth constants in tkernel.fth. */
+#define HDR_ORIGIN           0   /* &ORIGIN */
+#define HDR_MAGIC            4   /* &MAGIC */
+#define HDR_APP_SIZE         8   /* &APP-SIZE */
+#define HDR_APP_ACTUAL      12   /* &APP-ACTUAL */
+#define HDR_SYS_SIZE        16   /* &SYS-SIZE */
+#define HDR_SYS_ACTUAL      20   /* &SYS-ACTUAL */
+#define HDR_SYS_SEPARATION  24   /* &SYS-SEPARATION */
+#define HDR_ENTRY           28   /* &ENTRY */
 #define HOST_EMIT       0x80
 #define HOST_KEY        0x88
 #define HOST_KEYQ       0x90
@@ -59,9 +68,10 @@ extern char **environ;
 #define CON_Y           0xEC
 #define CON_COLS        0xF0
 #define CON_ROWS        0xF4
-#define V_WARM          0xC8
-#define V_EVAL          0xD0
-#define V_BYE           0xD8
+#define V_DODOES        0xC0   /* &DODOES-GO */
+#define V_WARM          0xC8   /* &WARM-VEC */
+#define V_EVAL          0xD0   /* &EVAL-VEC */
+#define V_BYE           0xD8   /* &BYE-VEC */
 #define V_TIN           0x108
 #define V_SOURCEA       0x160
 #define V_SOURCEL       0x164
@@ -394,11 +404,11 @@ static int boot_bytes(uint8_t *file, long flen, int verbose) {
     uint8_t *rw;
     void *rx;
 
-    magic   = *(uint32_t *)(file + 4);
-    aactual = *(uint32_t *)(file + 12);
-    sactual = *(uint32_t *)(file + 20);
-    ssep    = *(uint32_t *)(file + 24);
-    entry   = *(uint32_t *)(file + 28);
+    magic   = *(uint32_t *)(file + HDR_MAGIC);
+    aactual = *(uint32_t *)(file + HDR_APP_ACTUAL);
+    sactual = *(uint32_t *)(file + HDR_SYS_ACTUAL);
+    ssep    = *(uint32_t *)(file + HDR_SYS_SEPARATION);
+    entry   = *(uint32_t *)(file + HDR_ENTRY);
     if (magic != MAGICN) {
         fprintf(stderr, "w32z_img: bad MAGIC# %u\n", magic);
         return -1;
@@ -416,7 +426,7 @@ static int boot_bytes(uint8_t *file, long flen, int verbose) {
     {
         /* Boot cells are the first bytes of the app image. Heap starts
          * at ssep+sysize; two 64KB meta buffers and the stacks need room above it. */
-        uint32_t sysize = *(uint32_t *)(file + 16);
+        uint32_t sysize = *(uint32_t *)(file + HDR_SYS_SIZE);
         if (sysize < sactual) sysize = sactual;
         if ((uint64_t)ssep + sysize + 128u * 1024u + 0x3000 > MAP_SIZE) {
             fprintf(stderr, "w32z_img: image does not fit MAP_SIZE\n");
@@ -851,9 +861,9 @@ static int write_dictionary(const char *path) {
     uint32_t aactual, sactual, ssep;
     FILE *fp;
 
-    aactual = *(uint32_t *)(g_rw + 12);
-    sactual = *(uint32_t *)(g_rw + 20);
-    ssep = *(uint32_t *)(g_rw + 24);
+    aactual = *(uint32_t *)(g_rw + HDR_APP_ACTUAL);
+    sactual = *(uint32_t *)(g_rw + HDR_SYS_ACTUAL);
+    ssep = *(uint32_t *)(g_rw + HDR_SYS_SEPARATION);
     if (aactual < 32 || (uint64_t)aactual > MAP_SIZE) return -1;
     if ((uint64_t)ssep + sactual > MAP_SIZE) return -1;
     fp = fopen(path, "wb");

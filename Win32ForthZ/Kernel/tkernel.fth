@@ -4,8 +4,10 @@
 \
 \ System area 0..0xFFF matches the host kernel offsets so the MAP_JIT
 \ loader can plant HOST_EMIT/KEY/RETC and stacks at known cells.
-\   0x00 ORIG  0x04 MAGIC  0x08 APPSIZE  0x0C AACTUAL
-\   0x10 SYSSIZE  0x14 SACTUAL  0x18 SSEPARATION  0x1C ENTRY
+\   0x00 ORIG (&ORIGIN)     0x04 MAGIC (&MAGIC)
+\   0x08 APPSIZE (&APP-SIZE)  0x0C AACTUAL (&APP-ACTUAL)
+\   0x10 SYSSIZE (&SYS-SIZE)  0x14 SACTUAL (&SYS-ACTUAL)
+\   0x18 SSEPARATION (&SYS-SEPARATION)  0x1C ENTRY (&ENTRY)
 \   0x80 HOST_EMIT  0x88 HOST_KEY  0x90 HOST_KEYQ  0x98 HOST_RETC
 \   0xA0 HOST_INCLUDED  0xA8 HOST_SAVE2  0xB0 HOST_REFILL  0xB8 HOST_CLOSE
 \   0xC0 xt of (DODOES-GO)
@@ -1332,10 +1334,27 @@ CODE R>DROP
 
 VARIABLE SW-LFA
 
-\ LFA lives in SYS (SSEPARATION .. SDP). A smashed link is ended,
+\ Fkernel address constants. Each value is the origin-relative address
+\ of that image-header cell, not the number stored in the cell.
+0  CONSTANT &ORIGIN
+4  CONSTANT &MAGIC
+8  CONSTANT &APP-SIZE          \ requested dictionary bytes
+12 CONSTANT &APP-ACTUAL        \ dictionary bytes in this image
+16 CONSTANT &SYS-SIZE          \ requested head bytes
+20 CONSTANT &SYS-ACTUAL        \ head bytes in this image
+24 CONSTANT &SYS-SEPARATION    \ split between dictionary and heads
+28 CONSTANT &ENTRY             \ cold-start CFA
+
+\ Vectors the loader and COLD share. See the map at the top of this file.
+192 CONSTANT &DODOES-GO
+200 CONSTANT &WARM-VEC
+208 CONSTANT &EVAL-VEC
+216 CONSTANT &BYE-VEC
+
+\ LFA lives in SYS (&SYS-SEPARATION .. SDP). A smashed link is ended,
 \ not followed; MATCH of a garbage nfa can BR to non-code.
 : (SYS-LFA?)  ( lfa -- lfa f )
-        DUP 24 @ U< OVER SDP @ SWAP U< OR 0= ;
+        DUP &SYS-SEPARATION @ U< OVER SDP @ SWAP U< OR 0= ;
 
 : SEARCH-1WORDLIST  ( addr len thread-addr -- 0 | cfa flag )
         @ DUP 0= IF DROP 2DROP 0 EXIT THEN
@@ -1930,21 +1949,22 @@ VARIABLE WCOL
         NFA-COUNT DUP 1+ WCOL @ + DUP 64 >
         IF CR DROP DUP 1+ THEN WCOL ! TYPE SPACE ;
 
-: WORDS  ( -- )
-        0 WCOL ! CR
-        CONTEXT @ DUP VOC#THREADS
-        DUP 1 512 WITHIN 0= IF 2DROP CR EXIT THEN
-        0
-        DO
-                DUP I CELLS +
-                BEGIN @ DUP WHILE
-                        (SYS-LFA?) 0= IF DROP 0
-                        ELSE DUP L>NAME
-                             DUP C@ 63 AND 1 32 WITHIN
-                             IF .ID ELSE 2DROP 0 THEN
-                        THEN
-                REPEAT DROP
-        LOOP DROP CR ;
+\ WORDS is defined near the top of the dictionary. This is a backup definition.
+\ : WORDS  ( -- )
+\         0 WCOL ! CR
+\         CONTEXT @ DUP VOC#THREADS
+\         DUP 1 512 WITHIN 0= IF 2DROP CR EXIT THEN
+\         0
+\         DO
+\                 DUP I CELLS +
+\                 BEGIN @ DUP WHILE
+\                         (SYS-LFA?) 0= IF DROP 0
+\                         ELSE DUP L>NAME
+\                              DUP C@ 63 AND 1 32 WITHIN
+\                              IF .ID ELSE 2DROP 0 THEN
+\                         THEN
+\                 REPEAT DROP
+\         LOOP DROP CR ;
 
 : ACCEPT  ( addr u -- n )
         0 SPAN !
@@ -1999,26 +2019,27 @@ VARIABLE APP-TURNKEY
 
 \ One word, no spaces. .app is added when the name does not end in it.
 \ The snapshot includes the dictionary as it is now. AutoLoad does not
-\ run again in the saved application. Cells 12 and 20 are restored here.
+\ run again in the saved application. &APP-ACTUAL and &SYS-ACTUAL are
+\ restored here so the development image keeps its previous lengths.
 : APPSAVE ( -<filename>- )
         BL WORD COUNT
         DUP 0= IF 2DROP ." APPSAVE needs a filename" CR EXIT THEN
-        HERE 24 @ U< 0= IF
+        HERE &SYS-SEPARATION @ U< 0= IF
                 2DROP ." Application dictionary is full" CR EXIT
         THEN
-        SDP @ 24 @ 16 @ + U< 0= IF
+        SDP @ &SYS-SEPARATION @ &SYS-SIZE @ + U< 0= IF
                 2DROP ." Application heads are full" CR EXIT
         THEN
-        12 @ >R
-        20 @ >R
-        HERE 12 !
-        SDP @ 24 @ - 20 !
+        &APP-ACTUAL @ >R
+        &SYS-ACTUAL @ >R
+        HERE &APP-ACTUAL !
+        SDP @ &SYS-SEPARATION @ - &SYS-ACTUAL !
         APP-TURNKEY @ >R
         APP-TURNKEY ON
         2DUP (APPSAVE)
         R> APP-TURNKEY !
-        R> 20 !
-        R> 12 !
+        R> &SYS-ACTUAL !
+        R> &APP-ACTUAL !
         IF 2DROP ." Cannot write application" CR
         ELSE ." Application " TYPE ."  written" CR THEN ;
 
@@ -2026,7 +2047,7 @@ VARIABLE APP-TURNKEY
         10 BASE !
         0 STATE !
         0 LP !
-        24 @ 16 @ + HEAP-PTR ! ;
+        &SYS-SEPARATION @ &SYS-SIZE @ + HEAP-PTR ! ;
 
 \ App / typed QUIT: empty the stacks and ABORT back to CATCH so eval
 \ returns. Do not QUERY — KEY is a trampoline and that loop never UNNESTs.
@@ -2058,8 +2079,8 @@ VARIABLE APP-TURNKEY
 VARIABLE TV
 42 CONSTANT ANSWER
 
-HERE-T ORIGIN -  ORIGIN 12 + !-T
-HERE-H ORIGIN SSEPARATION + -  ORIGIN 20 + !-T
+HERE-T ORIGIN -  ORIGIN &APP-ACTUAL + !-T
+HERE-H ORIGIN SSEPARATION + -  ORIGIN &SYS-ACTUAL + !-T
 HERE-T DP !-T
 HERE-H SDP !-T
 10 BASE !-T
@@ -2077,16 +2098,16 @@ DUP CONTEXT CELL+ !-T
 DUP 4 - VOC-LINK !-T
 DROP
 
-' COLD ORIGIN 28 + !-T
-' (DODOES-GO) ORIGIN 192 + !-T
-' WARM ORIGIN 200 + !-T
-' (EVAL-LINE) ORIGIN 208 + !-T
-' BYE ORIGIN 216 + !-T
+' COLD ORIGIN &ENTRY + !-T
+' (DODOES-GO) ORIGIN &DODOES-GO + !-T
+' WARM ORIGIN &WARM-VEC + !-T
+' (EVAL-LINE) ORIGIN &EVAL-VEC + !-T
+' BYE ORIGIN &BYE-VEC + !-T
 SSEPARATION SYSSIZE + ' HEAP-PTR >BODY !-T
 
 CR ." Target HERE-T: " HERE-T ORIGIN - . CR
 CR ." Target HERE-H: " HERE-H ORIGIN SSEPARATION + - . CR
-CR ." ENTRY: " ORIGIN 28 + @-T . CR
+CR ." ENTRY: " ORIGIN &ENTRY + @-T . CR
 CR ." stack: " DEPTH . CR
 .UNRESOLVED
 
