@@ -2,11 +2,11 @@
 
 Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Win32Forth 4.2 (April 2 2002).
 
-**Current:** 0.6.1 (build 5) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel. The running kernel writes the next kernel image (`make test-circle`). Startup AUTOLOAD INCLUDEs the portable Library (`SEE`, `Debug.f`, `KEYBOARD.F`, original `WORDS.F`, `Class.fth`, `ENVIRON.F`, locals). `WORDS` uses the original 20-column stops and wraps to the console width. `FLOAT.F` stays out (x86 FPU). `APPSAVE` writes that dictionary into a double-clickable `.app`. `make test-img` prints `5`. On the Windows ARM64 host, the same startup also loads `files-win.fth` (`CHDIR`, `CD`, `DIR`, `EDIT`, and the ANSI file words). The Mac loader leaves origin `$190` at 0, so that file is not included there. See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md). In Xcode that file is **Win32ForthZ → Resources → Docs → STATUS.md**, and this README is the first item in the project navigator. `FLOAD` with no extension tries `.f` and then `.F`.
+**Current:** 0.7.0 (build 6) — Mac kernel, 64Forth-style console, infix AArch64 assembler, slim metacompiler, and a loadable tkernel. The running kernel writes the next kernel image (`make test-circle`). Startup AUTOLOAD INCLUDEs the portable Library (`SEE`, `Debug.f`, `KEYBOARD.F`, original `WORDS.F`, `Class.fth`, `ENVIRON.F`, locals). `WORDS` uses the original 20-column stops and wraps to the console width. `FLOAT.F` stays out (x86 FPU). `APPSAVE` writes that dictionary into a double-clickable `.app`. `make test-img` prints `5`. On the Windows ARM64 host, the same startup also loads `files-win.fth` (`CHDIR`, `CD`, `DIR`, `EDIT`, and the ANSI file words). The Mac loader leaves origin `$190` at 0, so that file is not included there. See [`Win32ForthZ/Resources/Docs/STATUS.md`](Win32ForthZ/Resources/Docs/STATUS.md). In Xcode that file is **Win32ForthZ → Resources → Docs → STATUS.md**, and this README is the first item in the project navigator. `FLOAD` with no extension tries `.f` and then `.F`.
 
 Cells are 32-bit. Forth addresses are offsets from the image origin, matching classic Win32Forth EDI-relative addressing. The host process is 64-bit ARM64; Apple Silicon has no 32-bit processes.
 
-The Windows port is **Win32ForthWin**. Its ARM64 console runs this kernel. As of 0.6.1 it also has `CHDIR`, `DIR`, `EDIT`, and the ANSI file words. The x86 image is not started.
+The Windows port is **Win32ForthWin**. Its ARM64 and x64 consoles run this kernel. As of 0.7.0 both have `CHDIR`, `DIR`, `EDIT`, and the ANSI file words. The x64 image is `build/tkernel-x64.img` and does not replace `tkernel.img`.
 
 ## Lineage
 
@@ -68,7 +68,7 @@ The saved dictionary is whatever is compiled at that moment: kernel, library, an
 
 That `AUTOLOAD` stays in the console where you typed it. Quit Win32ForthZ and run it again when you want the development AutoLoad back. The kernel image on disk stays kernel-only.
 
-`APPSAVE` copies the running Win32ForthZ app, so the result is Apple Silicon and macOS 14 or later. Saved from the Xcode app, it carries that app's signature. The GitHub release of Win32ForthZ itself is still `Win32ForthZ-0.5.1.dmg`: open it and drag `Win32ForthZ.app` onto the Applications folder. This 0.6.1 checkpoint has no new disk image.
+`APPSAVE` copies the running Win32ForthZ app, so the result is Apple Silicon and macOS 14 or later. Saved from the Xcode app, it carries that app's signature. The GitHub release of Win32ForthZ itself is still `Win32ForthZ-0.5.1.dmg`: open it and drag `Win32ForthZ.app` onto the Applications folder. This 0.7.0 checkpoint has no new disk image. The Windows installers are on Win32ForthWin.
 
 ## Kernel notes
 

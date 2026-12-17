@@ -330,7 +330,8 @@ FORTH VARIABLE T-IN META
         STATE-T ON   IN-TRANSITION
         BEGIN   TOKEN FIND
                 IF      EXECUTE
-                ELSE    COUNT NUMBER?
+                \ Library NUMBER? returns a double. Literals are one cell.
+                ELSE    COUNT (SINGLE-NUMBER?)
                         IF      [TRANSITION] LITERAL
                         ELSE    2DROP
                                 T-IN @ >IN !

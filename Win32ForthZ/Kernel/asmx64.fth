@@ -1,0 +1,828 @@
+\ ASMX64.FTH — x64 code emitter for the Win32ForthZ metacompiler.
+\ Public domain.
+\ Includes ASMARM for the infix parser, then rebinds every mnemonic.
+\ Do not edit tkernel.fth. CELL stays 4. Only CODE bytes change.
+\
+\ VM: x25=r15 x27=r14 x19=r13 x21=r12 x20=rbx x22=rsi x23=rdi x7=rbp
+\ Temps: x0=rax x1=rcx x2=rdx x3=r8 x4=r9 x5=r10 x6=r11
+\ Spill x8 x9 x10 at origin $3F0000. Emitter scratch at $3F0020.
+\ x29/x30 appear only as the SAVE2 frame pair and become RSP ±16.
+
+DECIMAL
+
+S" Win32ForthZ/Kernel/asmarm.fth" INCLUDED
+
+DECIMAL
+
+$3F0000 CONSTANT X64-SPILL
+$3F0020 CONSTANT X64-T0
+$3F0028 CONSTANT X64-T1
+$3F0030 CONSTANT X64-T2
+
+CREATE X64-MAPTAB  32 CELLS ALLOT
+
+: X64-MAP!  ( x64 arm -- )  CELLS X64-MAPTAB + ! ;
+
+: X64-MAP-INIT
+  X64-MAPTAB 32 CELLS -1 FILL
+  0 0 X64-MAP!   1 1 X64-MAP!   2 2 X64-MAP!
+  8 3 X64-MAP!   9 4 X64-MAP!   10 5 X64-MAP!   11 6 X64-MAP!
+  5 7 X64-MAP!
+  13 19 X64-MAP!  3 20 X64-MAP!  12 21 X64-MAP!
+  6 22 X64-MAP!   7 23 X64-MAP!  15 25 X64-MAP!  14 27 X64-MAP!
+  4 31 X64-MAP! ;
+
+X64-MAP-INIT
+
+\ Failure codes printed after *ASM*:
+\  1 depth  2 operand  4 not imm/wb  5 not EQ  6 not UXTW/SXTW
+\  7 unimplemented  8 frame pair  9 unmapped reg  12 no target
+\  14 condition  16 CBZ of WZR/SP
+VARIABLE X64-BAD
+VARIABLE X64-WHY
+VARIABLE X64-SHOWN
+VARIABLE X64-STOP
+
+VARIABLE K-S
+VARIABLE K-IMM
+VARIABLE K-DEST
+VARIABLE K-BASE
+VARIABLE K-DOWB
+VARIABLE K-MODE
+VARIABLE K-ARM
+VARIABLE K-WW
+VARIABLE K-ZERO
+VARIABLE K-BYTE
+VARIABLE K-OP
+VARIABLE K-W
+VARIABLE K-REG
+VARIABLE K-RM
+VARIABLE K-DISP
+VARIABLE K-SIB
+VARIABLE K-XBASE
+
+: B,  ( n -- )  $FF AND CODE-C, ;
+
+: X64-BAD!  ( code -- )
+  X64-STOP @ IF DROP EXIT THEN
+  1 X64-STOP !
+  X64-WHY !
+  1 X64-BAD +!
+  X64-SHOWN @ 40 < IF
+    1 X64-SHOWN +!
+    (ASMS) COUNT TYPE SPACE
+    X64-WHY @ . SPACE
+    CODE-HERE . CR
+  THEN
+  BEGIN DEPTH OP-SD @ > WHILE DROP REPEAT
+  CLR-OPS
+  0 INST-XT ! ;
+
+: ASM-ERR  1 X64-BAD! ;
+
+: X64-SPILL?  ( arm -- flag )
+  DUP 8 = OVER 9 = OR SWAP 10 = OR ;
+
+: X64-SLOT  ( arm -- disp )
+  8 - 8 * X64-SPILL + ;
+
+: X64-WZR?  ( packed -- flag )
+  DUP OP-NUM 31 = SWAP SF 0= AND ;
+
+: X64-LOOK  ( arm -- enc flag )
+  DUP 0< OVER 31 > OR IF DROP 0 0 EXIT THEN
+  CELLS X64-MAPTAB + @
+  DUP 0< IF DROP 0 0 ELSE -1 THEN ;
+
+\ ( op w reg rm -- )  mod=3. w is 0 or 1, not a Forth flag.
+: X64-RR  ( op w reg rm -- )
+  X64-STOP @ IF 2DROP 2DROP EXIT THEN
+  K-RM ! K-REG ! K-W ! K-OP !
+  K-W @ 8 *
+  K-REG @ 7 > IF 4 + THEN
+  K-RM @ 7 > IF 1+ THEN
+  DUP IF $40 + B, ELSE DROP THEN
+  K-OP @ B,
+  $C0 K-REG @ 7 AND 8 * OR K-RM @ 7 AND OR B, ;
+
+\ ( op w reg base disp -- )  always mod=2 disp32. SIB when base low-3 is 4.
+: X64-MEM  ( op w reg base disp -- )
+  X64-STOP @ IF 2DROP 2DROP DROP EXIT THEN
+  K-DISP ! K-XBASE ! K-REG ! K-W ! K-OP !
+  K-W @ 8 *
+  K-REG @ 7 > IF 4 + THEN
+  K-XBASE @ 7 > IF 1+ THEN
+  DUP IF $40 + B, ELSE DROP THEN
+  K-OP @ B,
+  K-XBASE @ 7 AND K-SIB !
+  K-SIB @ 4 = IF 4 ELSE K-SIB @ THEN K-RM !
+  $80 K-REG @ 7 AND 8 * OR K-RM @ OR B,
+  K-SIB @ 4 = IF $20 K-XBASE @ 7 AND OR B, THEN
+  K-DISP @ CODE-D, ;
+
+: SAVE-RAX  ( -- )
+  X64-STOP @ IF EXIT THEN
+  $89 1 0 15 X64-T0 X64-MEM ;
+
+: SAVE-RCX  ( -- )
+  X64-STOP @ IF EXIT THEN
+  $89 1 1 15 X64-T1 X64-MEM ;
+
+: SAVE-RDX  ( -- )
+  X64-STOP @ IF EXIT THEN
+  $89 1 2 15 X64-T2 X64-MEM ;
+
+: LD-RAX-REG  ( enc w -- )
+  SWAP >R >R $8B R> 0 R> X64-RR ;
+
+: LD-RCX-REG  ( enc w -- )
+  SWAP >R >R $8B R> 1 R> X64-RR ;
+
+: ST-RAX-REG  ( enc w -- )
+  SWAP >R >R $89 R> 0 R> X64-RR ;
+
+: LD-RAX-MEM  ( disp w -- )
+  SWAP >R >R $8B R> 0 15 R> X64-MEM ;
+
+: LD-RCX-MEM  ( disp w -- )
+  SWAP >R >R $8B R> 1 15 R> X64-MEM ;
+
+: ST-RAX-MEM  ( disp w -- )
+  SWAP >R >R $89 R> 0 15 R> X64-MEM ;
+
+: RESTORE-RAX  X64-T0 1 LD-RAX-MEM ;
+: RESTORE-RCX  X64-T1 1 LD-RCX-MEM ;
+: RESTORE-RDX  $8B 1 2 15 X64-T2 X64-MEM ;
+
+\ x0 and x1 are read back from T0/T1. A 32-bit load zero-extends.
+: ORIG-TO-RAX  ( packed -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP OP-NUM K-ARM !
+  SF IF 1 ELSE 0 THEN K-WW !
+  K-ARM @ 31 = K-WW @ 0= AND IF 9 X64-BAD! EXIT THEN
+  K-ARM @ X64-SPILL? IF
+    K-ARM @ X64-SLOT K-WW @ LD-RAX-MEM EXIT THEN
+  K-ARM @ 0= IF X64-T0 K-WW @ LD-RAX-MEM EXIT THEN
+  K-ARM @ 1 = IF X64-T1 K-WW @ LD-RAX-MEM EXIT THEN
+  K-ARM @ X64-LOOK IF K-WW @ LD-RAX-REG ELSE 9 X64-BAD! THEN ;
+
+: ORIG-TO-RCX  ( packed -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP OP-NUM K-ARM !
+  SF IF 1 ELSE 0 THEN K-WW !
+  K-ARM @ 31 = K-WW @ 0= AND IF 9 X64-BAD! EXIT THEN
+  K-ARM @ X64-SPILL? IF
+    K-ARM @ X64-SLOT K-WW @ LD-RCX-MEM EXIT THEN
+  K-ARM @ 0= IF X64-T0 K-WW @ LD-RCX-MEM EXIT THEN
+  K-ARM @ 1 = IF X64-T1 K-WW @ LD-RCX-MEM EXIT THEN
+  K-ARM @ X64-LOOK IF K-WW @ LD-RCX-REG ELSE 9 X64-BAD! THEN ;
+
+: FROM-RAX  ( packed -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP OP-NUM K-ARM !
+  SF IF 1 ELSE 0 THEN K-WW !
+  K-ARM @ 0= IF EXIT THEN
+  K-ARM @ X64-SPILL? IF
+    K-ARM @ X64-SLOT 1 ST-RAX-MEM EXIT THEN
+  K-ARM @ 31 = IF 9 X64-BAD! EXIT THEN
+  K-ARM @ X64-LOOK IF K-WW @ ST-RAX-REG ELSE 9 X64-BAD! THEN ;
+
+\ Restore rcx unless the result or a writeback owns it. Same for rax.
+: FINISH  ( -- )
+  X64-STOP @ IF EXIT THEN
+  K-DEST @ 1 = K-DOWB @ K-BASE @ 1 = AND OR IF
+  ELSE RESTORE-RCX THEN
+  K-DEST @ 0= K-DOWB @ K-BASE @ 0= AND OR IF
+  ELSE RESTORE-RAX THEN ;
+
+: FINISH-CMP  ( -- )
+  X64-STOP @ IF EXIT THEN
+  RESTORE-RCX RESTORE-RAX ;
+
+: BASE-TO-RCX  ( packed -- )
+  X64-STOP @ IF DROP EXIT THEN
+  OP-NUM K-BASE !
+  K-BASE @ X64-SPILL? IF
+    K-BASE @ X64-SLOT 1 LD-RCX-MEM EXIT THEN
+  K-BASE @ 0= IF X64-T0 1 LD-RCX-MEM EXIT THEN
+  K-BASE @ 1 = IF X64-T1 1 LD-RCX-MEM EXIT THEN
+  K-BASE @ X64-LOOK IF 1 LD-RCX-REG ELSE 9 X64-BAD! THEN ;
+
+: ADD-RCX  ( n -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP 0= IF DROP EXIT THEN
+  $48 B, $81 B, $C1 B, CODE-D, ;
+
+: WRITE-RCX  ( arm -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP 0= IF DROP $48 B, $89 B, $C8 B, EXIT THEN
+  DUP 1 = IF DROP EXIT THEN
+  DUP X64-SPILL? IF
+    X64-SLOT >R $89 1 1 15 R> X64-MEM EXIT THEN
+  X64-LOOK IF >R $89 1 1 R> X64-RR ELSE 9 X64-BAD! THEN ;
+
+: LOAD-FROM-RCX  ( kind -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP 2 = IF DROP $48 B, $8B B, $81 B, 0 CODE-D, EXIT THEN
+  DUP 1 = IF DROP $8B B, $81 B, 0 CODE-D, EXIT THEN
+  DROP $0F B, $B6 B, $81 B, 0 CODE-D, ;
+
+: STORE-TO-RCX  ( kind -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP -1 = IF DROP $C6 B, $81 B, 0 CODE-D, 0 B, EXIT THEN
+  DUP 2 = IF DROP $48 B, $89 B, $81 B, 0 CODE-D, EXIT THEN
+  DUP 1 = IF DROP $89 B, $81 B, 0 CODE-D, EXIT THEN
+  DROP $88 B, $81 B, 0 CODE-D, ;
+
+: EAX-OP  ( imm opcode -- )
+  K-S @ IF $48 B, THEN
+  B, CODE-D, ;
+
+: MOV-W-IMM  ( imm arm -- )
+  DUP 0= IF DROP $B8 B, CODE-D, EXIT THEN
+  DUP X64-SPILL? IF
+    X64-SLOT SAVE-RAX SWAP
+    $B8 B, CODE-D, 1 ST-RAX-MEM RESTORE-RAX EXIT
+  THEN
+  X64-LOOK IF
+    DUP 7 > IF $41 B, THEN
+    7 AND $B8 + B, CODE-D,
+  ELSE 2DROP 9 X64-BAD! THEN ;
+
+\ K-MODE: 0 offset, 1 pre-index writeback, 2 post-index writeback.
+: MEM-ARGS  ( -- flag )
+  0 X64-STOP !
+  OP-DEPTH 2 = IF
+    POP-OP A-N ! POP-OP A-D !
+    A-D @ REG? A-N @ MEM? AND 0= IF 2 X64-BAD! 0 EXIT THEN
+    TAKE-X K-IMM !
+    0 K-MODE !  -1 EXIT
+  THEN
+  OP-DEPTH 3 = IF
+    POP-OP A-M ! POP-OP A-N ! POP-OP A-D !
+    A-D @ REG? A-N @ MEM? AND 0= IF 2 X64-BAD! 0 EXIT THEN
+    TAKE-X K-IMM !
+    A-M @ WB? IF 1 K-MODE ! -1 EXIT THEN
+    A-M @ IMM? IF 2 K-MODE ! -1 EXIT THEN
+    4 X64-BAD! 0 EXIT
+  THEN
+  OP-DEPTH 4 = IF 7 X64-BAD! 0 EXIT THEN
+  1 X64-BAD! 0 ;
+
+: LDR-EMIT  ( kind -- )
+  >R
+  SAVE-RAX SAVE-RCX
+  A-N @ BASE-TO-RCX
+  X64-STOP @ IF R> DROP EXIT THEN
+  \ Mode 0 is a plain offset. Mode 1 writes the base back later.
+  K-MODE @ 2 <> IF K-IMM @ ADD-RCX THEN
+  R> LOAD-FROM-RCX
+  K-MODE @ 2 = IF K-IMM @ ADD-RCX THEN
+  A-D @ OP-NUM K-DEST !
+  K-MODE @ 0<> IF 1 ELSE 0 THEN K-DOWB !
+  \ Value is in rax. The updated address is in rcx. W1/X1 is rcx,
+  \ so mov ecx, eax has to follow the writeback. Otherwise the
+  \ writeback stores the loaded cell into the base (rsi for X22).
+  K-DEST @ 1 = K-DOWB @ AND IF
+    K-BASE @ DUP 0= SWAP 1 = OR IF 7 X64-BAD! EXIT THEN
+    K-BASE @ WRITE-RCX
+    A-D @ FROM-RAX
+  ELSE
+    K-DEST @ 0<> IF A-D @ FROM-RAX THEN
+    K-DOWB @ IF K-BASE @ WRITE-RCX THEN
+  THEN
+  FINISH ;
+
+: STR-EMIT  ( byte-flag -- )
+  IF 1 ELSE 0 THEN K-BYTE !
+  SAVE-RAX SAVE-RCX
+  A-D @ X64-WZR? IF 1 ELSE 0 THEN K-ZERO !
+  K-ZERO @ 0= IF
+    A-D @ ORIG-TO-RAX
+    X64-STOP @ IF EXIT THEN
+    X64-T2 1 ST-RAX-MEM
+  THEN
+  A-N @ BASE-TO-RCX
+  X64-STOP @ IF EXIT THEN
+  \ Mode 0 is a plain offset. Mode 1 writes the base back later.
+  K-MODE @ 2 <> IF K-IMM @ ADD-RCX THEN
+  K-ZERO @ IF
+    K-BYTE @ IF -1 STORE-TO-RCX ELSE
+      A-D @ SF IF $48 B, THEN
+      $C7 B, $81 B, 0 CODE-D, 0 CODE-D,
+    THEN
+  ELSE
+    X64-T2 1 LD-RAX-MEM
+    K-BYTE @ IF 0 ELSE A-D @ SF IF 2 ELSE 1 THEN THEN
+    STORE-TO-RCX
+  THEN
+  K-MODE @ 2 = IF K-IMM @ ADD-RCX THEN
+  -1 K-DEST !
+  K-MODE @ 0<> IF 1 ELSE 0 THEN K-DOWB !
+  K-DOWB @ IF K-BASE @ WRITE-RCX THEN
+  FINISH ;
+
+: REL32,  ( dest -- )  CODE-HERE 4 + - CODE-D, ;
+
+: X64-REL  ( target -- )
+  DUP LL? 0= IF REL32, EXIT THEN
+  DUP LL-N> CELLS LL-ADDR + @
+  DUP IF NIP REL32, EXIT THEN
+  DROP LL-NOTE 0 CODE-D, ;
+
+: X64-JMP  ( target -- )  $E9 B, X64-REL ;
+
+: X64-JCC  ( target op -- )  $0F B, B, X64-REL ;
+
+: TEST-REG  ( enc w -- )
+  K-WW ! K-ARM !
+  $85 K-WW @ K-ARM @ K-ARM @ X64-RR ;
+
+: CMP-SPILL0  ( arm w -- )
+  >R X64-SLOT R>
+  K-WW ! K-DISP !
+  $83 K-WW @ 7 15 K-DISP @ X64-MEM
+  0 B, ;
+
+: CMOVE-REG  ( enc -- )
+  DUP 7 > IF $49 ELSE $48 THEN B,
+  $0F B, $44 B,
+  7 AND $C0 OR B, ;
+
+: CMOVE-MEM  ( disp -- )
+  $49 B, $0F B, $44 B, $87 B, CODE-D, ;
+
+: ADD-EXT  ( -- )
+  A-T @ EXT? 0= IF 6 X64-BAD! EXIT THEN
+  A-T @ OP-NUM DUP 2 = OVER 6 = OR 0= IF DROP 6 X64-BAD! EXIT THEN
+  K-IMM !
+  0 K-DOWB !
+  A-D @ OP-NUM K-DEST !
+  SAVE-RAX SAVE-RCX
+  A-M @ ORIG-TO-RAX
+  X64-STOP @ IF EXIT THEN
+  K-IMM @ 6 = IF $48 B, $63 B, $C0 B, THEN
+  A-N @ BASE-TO-RCX
+  X64-STOP @ IF EXIT THEN
+  $48 B, $8D B, $84 B, $01 B, 0 CODE-D,
+  A-D @ FROM-RAX
+  FINISH ;
+
+: BIN-RR  ( opcode -- )
+  >R
+  SAVE-RAX SAVE-RCX
+  A-N @ ORIG-TO-RAX
+  X64-STOP @ IF R> DROP EXIT THEN
+  A-M @ ORIG-TO-RCX
+  X64-STOP @ IF R> DROP EXIT THEN
+  R> K-S @ 1 0 X64-RR
+  A-D @ FROM-RAX
+  FINISH ;
+
+: BOTH-SP?  ( -- flag )
+  A-D @ OP-NUM 31 = A-N @ OP-NUM 31 = AND
+  A-D @ SF A-N @ SF AND AND ;
+
+: PREP3  ( -- flag )
+  0 X64-STOP !
+  0 K-DOWB !
+  OP-DEPTH 3 <> IF 1 X64-BAD! 0 EXIT THEN
+  POP-OP A-M ! POP-OP A-N ! POP-OP A-D !
+  A-D @ REG? A-N @ REG? AND 0= IF 2 X64-BAD! 0 EXIT THEN
+  A-D @ OP-NUM K-DEST !
+  A-D @ SF IF 1 ELSE 0 THEN K-S !
+  -1 ;
+
+: SHIFT-IMM  ( modrm -- )
+  >R TAKE-X K-IMM !
+  SAVE-RAX SAVE-RCX
+  A-N @ ORIG-TO-RAX
+  X64-STOP @ IF R> DROP EXIT THEN
+  K-S @ IF $48 B, THEN
+  $C1 B, R> B,
+  K-IMM @ $FF AND B,
+  A-D @ FROM-RAX
+  FINISH ;
+
+: SHIFT-REG  ( modrm -- )
+  >R
+  SAVE-RAX SAVE-RCX
+  A-N @ ORIG-TO-RAX
+  X64-STOP @ IF R> DROP EXIT THEN
+  A-M @ ORIG-TO-RCX
+  X64-STOP @ IF R> DROP EXIT THEN
+  K-S @ IF $48 B, THEN
+  $D3 B, R> B,
+  A-D @ FROM-RAX
+  FINISH ;
+
+: DO-SHIFT  ( imm-mod cl-mod -- )
+  PREP3 0= IF 2DROP EXIT THEN
+  A-M @ IMM? IF DROP SHIFT-IMM EXIT THEN
+  A-M @ REG? IF NIP SHIFT-REG EXIT THEN
+  2DROP 2 X64-BAD! ;
+
+: MOV-FROM-SP  ( -- )
+  A-D @ OP-NUM X64-LOOK IF
+    >R $89 1 4 R> X64-RR
+  ELSE 9 X64-BAD! THEN ;
+
+: SP-IMM  ( opcode -- )
+  $48 B, $81 B, B, K-IMM @ CODE-D, ;
+
+: DO-MOV
+  0 X64-STOP !
+  OP-DEPTH 2 <> IF 1 X64-BAD! EXIT THEN
+  POP-OP A-M ! POP-OP A-D !
+  A-D @ REG? 0= IF 2 X64-BAD! EXIT THEN
+  A-D @ SF IF 7 X64-BAD! EXIT THEN
+  A-M @ IMM? IF
+    TAKE-X A-D @ OP-NUM MOV-W-IMM CLR-OPS EXIT THEN
+  A-M @ REG? 0= IF 2 X64-BAD! EXIT THEN
+  0 K-DOWB !
+  A-D @ OP-NUM K-DEST !
+  SAVE-RAX SAVE-RCX
+  A-M @ ORIG-TO-RAX
+  X64-STOP @ IF EXIT THEN
+  A-D @ FROM-RAX
+  FINISH
+  CLR-OPS ;
+
+: DO-ADD
+  OP-DEPTH 4 = IF
+    0 X64-STOP !
+    POP-OP A-T ! POP-OP A-M ! POP-OP A-N ! POP-OP A-D !
+    A-D @ REG? A-N @ REG? AND A-M @ REG? AND 0= IF
+      2 X64-BAD! EXIT THEN
+    ADD-EXT CLR-OPS EXIT
+  THEN
+  PREP3 0= IF EXIT THEN
+  A-M @ IMM? IF
+    TAKE-X K-IMM !
+    BOTH-SP? IF $C4 SP-IMM CLR-OPS EXIT THEN
+    A-N @ OP-NUM 31 = K-IMM @ 0= AND A-N @ SF AND IF
+      MOV-FROM-SP CLR-OPS EXIT THEN
+    SAVE-RAX SAVE-RCX
+    A-N @ ORIG-TO-RAX
+    X64-STOP @ IF EXIT THEN
+    K-IMM @ $05 EAX-OP
+    A-D @ FROM-RAX FINISH CLR-OPS EXIT
+  THEN
+  A-M @ REG? 0= IF 2 X64-BAD! EXIT THEN
+  $01 BIN-RR
+  CLR-OPS ;
+
+: DO-SUB
+  PREP3 0= IF EXIT THEN
+  A-M @ IMM? IF
+    TAKE-X K-IMM !
+    BOTH-SP? IF $EC SP-IMM CLR-OPS EXIT THEN
+    SAVE-RAX SAVE-RCX
+    A-N @ ORIG-TO-RAX
+    X64-STOP @ IF EXIT THEN
+    K-IMM @ $2D EAX-OP
+    A-D @ FROM-RAX FINISH CLR-OPS EXIT
+  THEN
+  A-M @ REG? 0= IF 2 X64-BAD! EXIT THEN
+  $29 BIN-RR
+  CLR-OPS ;
+
+: DO-LOGIC  ( opcode -- )
+  >R PREP3 0= IF R> DROP EXIT THEN
+  A-M @ REG? 0= IF R> DROP 2 X64-BAD! EXIT THEN
+  A-D @ SF IF R> DROP 7 X64-BAD! EXIT THEN
+  R> BIN-RR CLR-OPS ;
+
+: DO-AND  $21 DO-LOGIC ;
+: DO-ORR  $09 DO-LOGIC ;
+: DO-EOR  $31 DO-LOGIC ;
+
+: DO-CMP
+  0 X64-STOP !
+  -1 K-DEST !
+  0 K-DOWB !
+  OP-DEPTH 2 <> IF 1 X64-BAD! EXIT THEN
+  POP-OP A-M ! POP-OP A-N !
+  A-N @ REG? 0= IF 2 X64-BAD! EXIT THEN
+  A-N @ SF IF 1 ELSE 0 THEN K-S !
+  SAVE-RAX SAVE-RCX
+  A-N @ ORIG-TO-RAX
+  X64-STOP @ IF EXIT THEN
+  A-M @ IMM? IF
+    TAKE-X $3D EAX-OP
+  ELSE
+    A-M @ REG? 0= IF 2 X64-BAD! EXIT THEN
+    A-M @ ORIG-TO-RCX
+    X64-STOP @ IF EXIT THEN
+    $39 K-S @ 1 0 X64-RR
+  THEN
+  FINISH-CMP
+  CLR-OPS ;
+
+: DO-UNARY  ( modrm -- )
+  >R
+  0 X64-STOP !
+  0 K-DOWB !
+  OP-DEPTH 2 <> IF R> DROP 1 X64-BAD! EXIT THEN
+  POP-OP A-M ! POP-OP A-D !
+  A-D @ REG? A-M @ REG? AND 0= IF R> DROP 2 X64-BAD! EXIT THEN
+  A-D @ OP-NUM K-DEST !
+  A-D @ SF IF 1 ELSE 0 THEN K-S !
+  SAVE-RAX SAVE-RCX
+  A-M @ ORIG-TO-RAX
+  X64-STOP @ IF R> DROP EXIT THEN
+  K-S @ IF $48 B, THEN
+  $F7 B, R> B,
+  A-D @ FROM-RAX
+  FINISH
+  CLR-OPS ;
+
+: DO-MVN  $D0 DO-UNARY ;
+: DO-NEG  $D8 DO-UNARY ;
+
+: DO-MUL
+  PREP3 0= IF EXIT THEN
+  A-M @ REG? 0= IF 2 X64-BAD! EXIT THEN
+  A-D @ SF IF 7 X64-BAD! EXIT THEN
+  SAVE-RAX SAVE-RCX
+  A-N @ ORIG-TO-RAX
+  X64-STOP @ IF EXIT THEN
+  A-M @ ORIG-TO-RCX
+  X64-STOP @ IF EXIT THEN
+  $0F B, $AF B, $C1 B,
+  A-D @ FROM-RAX FINISH CLR-OPS ;
+
+: DO-DIV  ( signed -- )
+  >R PREP3 0= IF R> DROP EXIT THEN
+  A-M @ REG? 0= IF R> DROP 2 X64-BAD! EXIT THEN
+  A-D @ SF IF R> DROP 7 X64-BAD! EXIT THEN
+  SAVE-RAX SAVE-RCX SAVE-RDX
+  A-N @ ORIG-TO-RAX
+  X64-STOP @ IF R> DROP EXIT THEN
+  A-M @ ORIG-TO-RCX
+  X64-STOP @ IF R> DROP EXIT THEN
+  R> IF
+    $99 B, $F7 B, $F9 B,
+  ELSE
+    $31 B, $D2 B, $F7 B, $F1 B,
+  THEN
+  A-D @ FROM-RAX
+  A-D @ OP-NUM 2 = IF ELSE RESTORE-RDX THEN
+  FINISH
+  CLR-OPS ;
+
+: DO-SDIV  -1 DO-DIV ;
+: DO-UDIV  0 DO-DIV ;
+
+: DO-LSL  $E0 $E0 DO-SHIFT ;
+: DO-LSR  $E8 $E8 DO-SHIFT ;
+: DO-ASR  $F8 $F8 DO-SHIFT ;
+
+: DO-LDR
+  MEM-ARGS IF
+    A-D @ SF IF 2 ELSE 1 THEN LDR-EMIT CLR-OPS
+  THEN ;
+
+: DO-LDRB
+  MEM-ARGS IF 0 LDR-EMIT CLR-OPS THEN ;
+
+: DO-STR
+  MEM-ARGS IF 0 STR-EMIT CLR-OPS THEN ;
+
+: DO-STRB
+  MEM-ARGS IF -1 STR-EMIT CLR-OPS THEN ;
+
+: JMP-ARM  ( packed -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP OP-NUM K-ARM !
+  DROP
+  K-ARM @ 31 = IF 9 X64-BAD! EXIT THEN
+  K-ARM @ X64-SPILL? IF
+    K-ARM @ X64-SLOT 1 LD-RAX-MEM
+    $FF 0 4 0 X64-RR EXIT THEN
+  K-ARM @ X64-LOOK IF
+    >R $FF 0 4 R> X64-RR
+  ELSE 9 X64-BAD! THEN ;
+
+: CALL-ARM  ( packed -- )
+  X64-STOP @ IF DROP EXIT THEN
+  DUP OP-NUM K-ARM !
+  SF 0= IF 2 X64-BAD! EXIT THEN
+  K-ARM @ X64-SPILL? K-ARM @ 31 = OR IF 9 X64-BAD! EXIT THEN
+  K-ARM @ X64-LOOK IF
+    >R $FF 0 2 R> X64-RR
+  ELSE 9 X64-BAD! THEN ;
+
+: DO-BR
+  0 X64-STOP !
+  OP-DEPTH 1 <> IF 1 X64-BAD! EXIT THEN
+  POP-OP DUP REG? 0= IF DROP 2 X64-BAD! EXIT THEN
+  JMP-ARM CLR-OPS ;
+
+: DO-BLR
+  0 X64-STOP !
+  OP-DEPTH 1 <> IF 1 X64-BAD! EXIT THEN
+  POP-OP DUP REG? 0= IF DROP 2 X64-BAD! EXIT THEN
+  CALL-ARM CLR-OPS ;
+
+: DO-B
+  0 X64-STOP !
+  OP-DEPTH IF 1 X64-BAD! EXIT THEN
+  EXTRA 0= IF DROP 12 X64-BAD! EXIT THEN
+  DROP X64-JMP CLR-OPS ;
+
+: DO-JCC  ( op -- )
+  0 X64-STOP !
+  OP-DEPTH IF DROP 1 X64-BAD! EXIT THEN
+  >R
+  EXTRA 0= IF DROP R> DROP 12 X64-BAD! EXIT THEN
+  DROP R> X64-JCC CLR-OPS ;
+
+: DO-BEQ  $84 DO-JCC ;
+: DO-BHS  $83 DO-JCC ;
+: DO-BLO  $82 DO-JCC ;
+: DO-BLS  $86 DO-JCC ;
+: DO-BLT  $8C DO-JCC ;
+: DO-BGE  $8D DO-JCC ;
+: DO-BLE  $8E DO-JCC ;
+
+: DO-CBZ0  ( op -- )
+  0 X64-STOP !
+  OP-DEPTH 1 <> IF DROP 1 X64-BAD! EXIT THEN
+  POP-OP A-D !
+  A-D @ REG? 0= IF DROP 2 X64-BAD! EXIT THEN
+  A-D @ OP-NUM 31 = IF DROP 16 X64-BAD! EXIT THEN
+  >R
+  EXTRA 0= IF DROP R> DROP 12 X64-BAD! EXIT THEN
+  DROP K-IMM !
+  A-D @ OP-NUM X64-SPILL? IF
+    A-D @ OP-NUM A-D @ SF IF 1 ELSE 0 THEN CMP-SPILL0
+  ELSE
+    A-D @ OP-NUM X64-LOOK IF
+      A-D @ SF IF 1 ELSE 0 THEN TEST-REG
+    ELSE R> DROP 9 X64-BAD! EXIT THEN
+  THEN
+  K-IMM @ R> X64-JCC
+  CLR-OPS ;
+
+: DO-CBZ   $84 DO-CBZ0 ;
+: DO-CBNZ  $85 DO-CBZ0 ;
+
+: DO-CSEL
+  0 X64-STOP !
+  0 K-DOWB !
+  OP-DEPTH 4 <> IF 1 X64-BAD! EXIT THEN
+  POP-OP A-T ! POP-OP A-M ! POP-OP A-N ! POP-OP A-D !
+  A-T @ COND? A-D @ REG? AND A-N @ REG? AND A-M @ REG? AND 0= IF
+    2 X64-BAD! EXIT THEN
+  A-T @ OP-NUM 0<> IF 5 X64-BAD! EXIT THEN
+  A-D @ SF 0= IF 7 X64-BAD! EXIT THEN
+  A-D @ OP-NUM K-DEST !
+  SAVE-RAX SAVE-RCX
+  A-M @ ORIG-TO-RAX
+  X64-STOP @ IF EXIT THEN
+  A-N @ OP-NUM K-ARM !
+  K-ARM @ X64-SPILL? IF
+    K-ARM @ X64-SLOT CMOVE-MEM
+  ELSE K-ARM @ 0= IF
+    X64-T0 CMOVE-MEM
+  ELSE
+    K-ARM @ X64-LOOK IF CMOVE-REG ELSE 9 X64-BAD! EXIT THEN
+  THEN THEN
+  A-D @ FROM-RAX
+  FINISH
+  CLR-OPS ;
+
+: SETCC-OP  ( cond -- op flag )
+  DUP 0 = IF DROP $94 -1 EXIT THEN
+  DUP 11 = IF DROP $9C -1 EXIT THEN
+  DUP 3 = IF DROP $92 -1 EXIT THEN
+  DROP 0 0 ;
+
+: DO-CSETM
+  0 X64-STOP !
+  0 K-DOWB !
+  OP-DEPTH 2 <> IF 1 X64-BAD! EXIT THEN
+  POP-OP A-T ! POP-OP A-D !
+  A-T @ COND? A-D @ REG? AND 0= IF 2 X64-BAD! EXIT THEN
+  A-D @ SF IF 7 X64-BAD! EXIT THEN
+  A-T @ OP-NUM SETCC-OP 0= IF 14 X64-BAD! EXIT THEN
+  K-IMM !
+  A-D @ OP-NUM K-DEST !
+  SAVE-RAX
+  $41 B, $0F B, K-IMM @ B, $87 B, X64-T2 CODE-D,
+  $41 B, $0F B, $B6 B, $87 B, X64-T2 CODE-D,
+  $F7 B, $D8 B,
+  A-D @ FROM-RAX
+  FINISH
+  CLR-OPS ;
+
+: FRAME-OK?  ( -- flag )
+  A-D @ REG? A-T @ REG? AND
+  A-D @ OP-NUM 29 = AND
+  A-T @ OP-NUM 30 = AND
+  A-N @ MEM? AND
+  A-N @ OP-NUM 31 = AND ;
+
+: DO-STP
+  0 X64-STOP !
+  OP-DEPTH 4 <> IF 8 X64-BAD! EXIT THEN
+  POP-OP A-M ! POP-OP A-N ! POP-OP A-T ! POP-OP A-D !
+  A-M @ WB? 0= IF 8 X64-BAD! EXIT THEN
+  FRAME-OK? 0= IF 8 X64-BAD! EXIT THEN
+  TAKE-X -16 <> IF 8 X64-BAD! EXIT THEN
+  $48 B, $83 B, $EC B, 16 B,
+  CLR-OPS ;
+
+: DO-LDP
+  0 X64-STOP !
+  OP-DEPTH 4 <> IF 8 X64-BAD! EXIT THEN
+  POP-OP A-M ! POP-OP A-N ! POP-OP A-T ! POP-OP A-D !
+  A-M @ IMM? 0= IF 8 X64-BAD! EXIT THEN
+  FRAME-OK? 0= IF 8 X64-BAD! EXIT THEN
+  TAKE-X 16 <> IF 8 X64-BAD! EXIT THEN
+  $48 B, $83 B, $C4 B, 16 B,
+  CLR-OPS ;
+
+: DO-UNIMP  7 X64-BAD! ;
+
+\ rel32 patch. loc is the displacement field, not the opcode.
+: LL-PATCH-X64  ( dest loc -- )
+  OVER OVER 4 + - SWAP CODE-D! DROP ;
+
+: LL-BIND  ( n -- )
+  >R A; R>
+  CODE-HERE OVER CELLS LL-ADDR + !
+  0 BEGIN DUP LL-N @ < WHILE
+    2DUP LL-LAB SWAP CELLS + @ =
+    IF CODE-HERE OVER CELLS LL-LOC + @ LL-PATCH-X64 THEN
+    1+
+  REPEAT 2DROP ;
+
+IN-ASM
+
+: MOV    ['] DO-MOV   (OP-S) ;
+: ADD    ['] DO-ADD   (OP-S) ;
+: SUB    ['] DO-SUB   (OP-S) ;
+: AND    ['] DO-AND   (OP-S) ;
+: ORR    ['] DO-ORR   (OP-S) ;
+: EOR    ['] DO-EOR   (OP-S) ;
+: XOR    ['] DO-EOR   (OP-S) ;
+: CMP    ['] DO-CMP   (OP-S) ;
+: MVN    ['] DO-MVN   (OP-S) ;
+: NEG    ['] DO-NEG   (OP-S) ;
+: MUL    ['] DO-MUL   (OP-S) ;
+: SDIV   ['] DO-SDIV  (OP-S) ;
+: UDIV   ['] DO-UDIV  (OP-S) ;
+: LSL    ['] DO-LSL   (OP-S) ;
+: LSR    ['] DO-LSR   (OP-S) ;
+: ASR    ['] DO-ASR   (OP-S) ;
+: LDR    ['] DO-LDR   (OP-S) ;
+: STR    ['] DO-STR   (OP-S) ;
+: LDRB   ['] DO-LDRB  (OP-S) ;
+: STRB   ['] DO-STRB  (OP-S) ;
+: LDP    ['] DO-LDP   (OP-S) ;
+: STP    ['] DO-STP   (OP-S) ;
+: BR     ['] DO-BR    (OP-S) ;
+: BLR    ['] DO-BLR   (OP-S) ;
+: RET    ['] DO-UNIMP (OP-S) ;
+: NOP    ['] DO-UNIMP (OP-S) ;
+: B      ['] DO-B     (OP-S) ;
+: BL     ['] DO-UNIMP (OP-S) ;
+: CBZ    ['] DO-CBZ   (OP-S) ;
+: CBNZ   ['] DO-CBNZ  (OP-S) ;
+: CSEL   ['] DO-CSEL  (OP-S) ;
+: CSET   ['] DO-UNIMP (OP-S) ;
+: CSETM  ['] DO-CSETM (OP-S) ;
+: UMULL  ['] DO-UNIMP (OP-S) ;
+: B.EQ   ['] DO-BEQ   (OP-S) ;
+: B.NE   ['] DO-UNIMP (OP-S) ;
+: B.CS   ['] DO-BHS   (OP-S) ;
+: B.HS   ['] DO-BHS   (OP-S) ;
+: B.CC   ['] DO-BLO   (OP-S) ;
+: B.LO   ['] DO-BLO   (OP-S) ;
+: B.MI   ['] DO-UNIMP (OP-S) ;
+: B.PL   ['] DO-UNIMP (OP-S) ;
+: B.HI   ['] DO-UNIMP (OP-S) ;
+: B.LS   ['] DO-BLS   (OP-S) ;
+: B.GE   ['] DO-BGE   (OP-S) ;
+: B.LT   ['] DO-BLT   (OP-S) ;
+: B.GT   ['] DO-UNIMP (OP-S) ;
+: B.LE   ['] DO-BLE   (OP-S) ;
+
+: @@1:  1 LL-BIND ;  : @@2:  2 LL-BIND ;  : @@3:  3 LL-BIND ;
+: @@4:  4 LL-BIND ;  : @@5:  5 LL-BIND ;  : @@6:  6 LL-BIND ;
+: @@7:  7 LL-BIND ;  : @@8:  8 LL-BIND ;  : @@9:  9 LL-BIND ;
+
+: NEXT
+  A;
+  LDR  W0 , [X19] , # 4
+  ADD  X21 , X25 , W0 , UXTW
+  LDR  W0 , [X21]
+  ADD  X1 , X27 , W0 , UXTW
+  BR   X1
+  A; ;
+
+IN-FORTH
+
+." ASMX64 loaded" CR

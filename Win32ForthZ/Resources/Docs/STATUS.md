@@ -1,7 +1,7 @@
 # Win32ForthZ development status
 
-**Current:** **0.6.1** (build **5**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, a circular kernel build, `APPSAVE`, original `WORDS`, classes, and `ENVIRONMENT?`. On the Windows ARM64 host, startup also loads `CHDIR`, `DIR`, `EDIT`, and the ANSI file words. The Mac dictionary skips that file. `make test-circle` checks that three successive images match.  
-**Last updated:** 2026-12-16
+**Current:** **0.7.0** (build **6**) — Mac kernel, console, infix assembler, slim metacompiler, loadable tkernel, startup Library, a circular kernel build, `APPSAVE`, original `WORDS`, classes, and `ENVIRONMENT?`. Windows startup loads `CHDIR`, `DIR`, `EDIT`, and the ANSI file words on ARM64 and on x64. The Mac dictionary skips that file. `make test-circle` checks that three successive images match.  
+**Last updated:** 2026-12-17
 
 This file is `Win32ForthZ/Resources/Docs/STATUS.md`. In the Xcode project navigator it is **Win32ForthZ → Resources → Docs → STATUS.md**. `README.md` is the first item in the project navigator.
 
@@ -11,10 +11,27 @@ Public-domain 32-bit ITC Forth for Apple Silicon, rebuilt from Tom Zimmer’s Wi
 **Console header stamp** (`App/ConsoleView.swift` `banner`):
 
 ```text
-=== Win32ForthZ 0.6.1 === Dec 16, 2026 8:26 PM ===
+=== Win32ForthZ 0.7.0 === Dec 17, 2026 07:27 AM ===
 ```
 
 ---
+
+## v0.7.0 — x64 Windows console
+
+**Version strings:** marketing **0.7.0**, build **6**. Bundle `com.win32forth.Win32ForthZ`, team `X5YCJL3LJ8`.
+
+**Release:** no new Mac disk image. The published DMG is still `Win32ForthZ-0.5.1.dmg`. Windows installers for this version are on Win32ForthWin: `Win32ForthWin-0.7.0-arm64.exe` and `Win32ForthWin-0.7.0-x64.exe`.
+
+The ARM64 kernel image is unchanged. `build/tkernel.img` stays 32976 bytes, dated 2026-12-16 13:37:24. The x64 image is `build/tkernel-x64.img`. `Kernel/asmx64.fth` emits it. `tkernel.fth` is not forked.
+
+`w32fwin.exe` is the ARM64 host. `w32fwin-x64.exe` is an x64 program (PE machine `0x8664`) and runs under emulation on this ARM64 guest. Both print a host line before the kernel banner. `--eval` does not print that line.
+
+```text
+=== Win32ForthWin 0.7.0 === Dec 17, 2026 07:27 AM ===
+=== Win32ForthWin 0.7.0 x64 === Dec 17, 2026 07:27 AM ===
+```
+
+The x64 banner was `dual`, `entry=62396`, `cfa=4096`, `SP0=4186112`, `RP0=4190208`, `eval=61452`. `--eval "2 3 + . CR"` printed `5` and exited 0. COLD printed `files-win loaded` and `extend-mac loaded`.
 
 ## v0.6.1 — Windows directory, files, and EDIT
 
@@ -214,7 +231,7 @@ COLD and the Swift console interpret that file. The working directory must be th
 - Win32Forth editor (WinEd/WinView). `GENERIC.F` / `wined.F` are Win32 HWND wrappers. A Mac `Generic-Window` can use a 32-bit NSView table id and keep Forth class/lifecycle methods; `Call`/GDI/controls/dialogs stay on Win32ForthWin. Doc: `Resources/Docs/CLASS.md`.
 - `FLOAT.F` is in the tree and is not included (x86 FPU). SEE still shows `CASE`/`OF` as `IF`/`ELSE` (Compat `OF` compiles `OVER = ?BRANCH`, not `_OF`). Strip remaining `w32z_img` loader debug prints.
 - Of the 54 files `EXTEND.F` loads, 22 run from `extend-mac.fth`: Version, Primutil, Nforget, Pointer, DBGSRC1, Dthread, Order, Module, Ctype, Interpif, Transit, Fcases, Assert, Primhash, SEE, Debug, Build, Later, Keyboard, Words, Class, Environ. `START-STOP.F` also loads; it is not in that list of 54. `Class-mac.fth` is the Mac bodies for `Class.fth`. `FLOAT.F` does not load. The rest are not loaded: `LINEEDIT.F` (Swift console), `ANSFILE.F`, `Utils.f`, `DBGSRC2.F` (needs the file words), registry and file mapping, the x86 assembler and disassembler, and the Win32 window classes. `Fkernel.f` and `wined.F` are not loaded. The archive also holds demos and help that `EXTEND.F` never loads. `BLOCK.F`, `Hyper.f`, and `dfc.F` have no Win32 `Call`, and they need `OPEN-FILE` / `READ-FILE` before they can FLOAD.
-- Win32ForthWin ARM64 console runs this image. `CHDIR`, `DIR`, `EDIT`, and the ANSI file words are host words (v0.6.1). The x64 host is not started.
+- Win32ForthWin ARM64 and x64 consoles run this image. `CHDIR`, `DIR`, `EDIT`, and the ANSI file words are host words (v0.6.1). The x64 host is v0.7.0.
 
 ### Build
 
@@ -237,4 +254,4 @@ xcodebuild -project Win32ForthZ.xcodeproj -scheme Win32ForthZ -configuration Deb
 open DerivedData/Build/Products/Debug/Win32ForthZ.app
 ```
 
-ANS Forth only as far as original Win32Forth already was. Next: the portable part of `Utils.f`, then an ARM64 disassembler. `CHDIR`, `CD`, and `DIR` already run on the Windows host (v0.6.1). `LINEEDIT.F` and `FLOAT.F` stay out. Win32 `Call` files and the x86 assembler stay in the archive. The x64 Windows host is not started.
+ANS Forth only as far as original Win32Forth already was. Next: the portable part of `Utils.f`, then an ARM64 disassembler. `CHDIR`, `CD`, and `DIR` already run on the Windows host (v0.6.1). `LINEEDIT.F` and `FLOAT.F` stay out. Win32 `Call` files and the x86 assembler stay in the archive. The x64 Windows host has run (v0.7.0).
